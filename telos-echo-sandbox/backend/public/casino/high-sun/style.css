@@ -3,3 +3,10 @@
 /* Original Solis Garuda artwork, with wager totals beneath complete chip faces. */
 .rack-chip{width:78px;height:104px;border-radius:12px;padding:3px}.rack-chip svg{height:100%;width:100%}.rack-chip[aria-pressed=true]{outline-offset:2px;border-radius:12px}.rack-chip[aria-pressed=true]:after{bottom:-10px}.chip-rack{gap:clamp(13px,4vw,30px)}.felt-space .bet-marker{width:48px;height:58px;right:4px;bottom:4px}.combo-landing .bet-marker,.jackpot-space .bet-marker{width:62px;height:75px;right:10px;bottom:10px}#dragChip{width:75px;height:90px}@media(max-width:600px){.rack-chip{width:64px;height:86px}.chip-rack{gap:clamp(11px,3vw,20px)}.felt-space .bet-marker{width:42px;height:51px}.combo-landing .bet-marker,.jackpot-space .bet-marker{width:55px;height:67px}}@media(max-width:350px){.rack-chip{width:54px;height:74px}.chip-rack{gap:12px}}
 .wheel-frame{scroll-margin-top:18px}
+
+/* TELŌS app additions: betting area (chips) directly under the wheel; onlookers can be hidden. */
+main{display:flex;flex-direction:column}
+main>.compact-game-heading{order:1}main>.table-description{order:2}main>.wheel-frame{order:3}main>.resultbar{order:4}main>#announcement{order:5}main>.betting-area{order:6}main>.players-area{order:7}main>.casino-talk{order:8}main>*:not(.compact-game-heading):not(.table-description):not(.wheel-frame):not(.resultbar):not(#announcement):not(.betting-area):not(.players-area):not(.casino-talk){order:9}
+.onlookers-toggle{min-height:32px;padding:3px 10px;font:10px Arial,sans-serif;letter-spacing:.13em;color:inherit;opacity:.75;background:transparent;border:1px solid #ffffff2a;border-radius:3px;cursor:pointer;margin-left:10px}
+body.hide-onlookers .open-seat,body.hide-onlookers .connection-note,body.hide-onlookers .casino-talk{display:none!important}
+main>.resultbar{width:100%;align-self:stretch}
