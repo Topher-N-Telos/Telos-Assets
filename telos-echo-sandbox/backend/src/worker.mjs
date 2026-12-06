@@ -45,11 +45,11 @@ export default {
       return withSec(new Response(asset.body, { headers: { 'content-type': 'text/html; charset=utf-8' } }), { 'content-security-policy': APP_CSP, 'cache-control': 'private, no-cache' });
     }
     // App art and fonts (public/_blob/<32-hex>.jpg|png, public/_fonts/*.woff2): same login gate, strict path pattern, long cache (names never change).
-    if (/^\/(_blob\/[a-f0-9]{32}\.(jpg|png)|_fonts\/[a-z0-9-]+\.woff2)$/.test(url.pathname)) {
+    if (/^\/(_blob\/(cards\/)?[A-Za-z0-9][A-Za-z0-9_.-]{0,100}\.(jpg|png|webp)|_fonts\/[a-z0-9-]+\.woff2)$/.test(url.pathname) && !url.pathname.includes('..')) {
       if (request.method !== 'GET') return err(405, 'METHOD_NOT_ALLOWED');
       const asset = await env.ASSETS.fetch(new Request(url, { method: 'GET' }));
       if (!asset.ok) return err(404, 'NOT_FOUND');
-      const type = url.pathname.endsWith('.jpg') ? 'image/jpeg' : url.pathname.endsWith('.png') ? 'image/png' : 'font/woff2';
+      const type = url.pathname.endsWith('.jpg') ? 'image/jpeg' : url.pathname.endsWith('.png') ? 'image/png' : url.pathname.endsWith('.webp') ? 'image/webp' : 'font/woff2';
       return withSec(new Response(asset.body, { headers: { 'content-type': type } }), { 'cache-control': 'private, max-age=31536000, immutable' });
     }
     // Wardrobe layer test page (public/wardrobe-test.html): same login gate and CSP as the app.
