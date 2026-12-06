@@ -135,7 +135,647 @@ html.kb-open .tc-foot{padding-bottom:10px !important;}
   font-weight: 300 700;
   src: url(/_fonts/cormorant-garamond-latin-wght-italic.woff2) format('woff2');
   unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
-}</style></head>
+}</style><script>
+/* TELOS casino games v134: Blackjack, Baccarat, Craps, Texas Hold'em, Mahjong, High Sun. Plain script; the app calls window.TelosCasinoGames(api). */
+window.TelosCasinoGames = function (api) {
+  var R = api.R, h = R.createElement, CB = api.ChamferBox, sk = api.skolNum, MARK = api.skolMark || null;
+  var cin = "Cinzel, serif", gold = "#E8B84A", ser = "Cormorant Garamond, Georgia, serif", cream = "#F0EAE0";
+  function rnd(n) { try { var a = new Uint32Array(1); crypto.getRandomValues(a); return a[0] % n; } catch (e) { return Math.floor(Math.random() * n); } }
+  function shuffle(a) { for (var i = a.length - 1; i > 0; i--) { var j = rnd(i + 1), t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  function F(arr) { return h.apply(null, [R.Fragment, null].concat(arr)); }
+  function injectCss() {
+    if (typeof document === "undefined" || document.getElementById("cg-css")) return;
+    var s = document.createElement("style"); s.id = "cg-css";
+    s.textContent = "@keyframes cgDeal{from{opacity:0;transform:translateY(-20px) scale(.9)}to{opacity:1;transform:none}}@keyframes cgFade{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}@keyframes cgRoll{0%{transform:rotate(-200deg) scale(.6);opacity:.1}65%{transform:rotate(14deg) scale(1.1)}100%{transform:rotate(0) scale(1);opacity:1}}@keyframes cgPulse{0%,100%{box-shadow:0 0 10px rgba(232,184,74,.35)}50%{box-shadow:0 0 22px rgba(232,184,74,.75)}}.cg-press{transition:transform .08s;-webkit-tap-highlight-color:transparent}.cg-press:active{transform:scale(.96)}";
+    document.head.appendChild(s);
+  }
+  /* ---------- shared look ---------- */
+  var CHIP_COL = { 5: "#5b6b7a", 10: "#6e7d6b", 20: "#7a6a98", 50: "#9a5446", 100: "#3c4757", 200: "#4d7b73", 500: "#6b46a6", 1000: "#a8832a" };
+  function Chip(p) {
+    var s = p.size || 48, c = CHIP_COL[p.value] || "#5b6b7a", lab = p.value >= 1000 ? "1'000" : String(p.value);
+    return h("svg", { viewBox: "0 0 60 60", width: s, height: s, style: { display: "block", flex: "0 0 auto", filter: "drop-shadow(0 2px 2px rgba(0,0,0,.55))" } },
+      h("circle", { cx: 30, cy: 30, r: 29, fill: c }),
+      h("circle", { cx: 30, cy: 30, r: 26.5, fill: "none", stroke: "#EDE3CB", strokeWidth: 5, strokeDasharray: "7.5 6.38" }),
+      h("circle", { cx: 30, cy: 30, r: 21.5, fill: c, stroke: "rgba(232,184,74,.9)", strokeWidth: 1 }),
+      h("circle", { cx: 30, cy: 30, r: 21.5, fill: "rgba(255,255,255,.08)" }),
+      p.bare ? null : (MARK ? h("image", { href: MARK, x: 24.5, y: 15, width: 11, height: 11 }) : null),
+      p.bare ? null : h("text", { x: 30, y: MARK ? 39.5 : 35, textAnchor: "middle", fontSize: lab.length > 3 ? 11 : 14, fill: "#F6EFDD", fontFamily: cin, fontWeight: 700 }, lab));
+  }
+  function stackOf(amt) { var out = [], d = [500, 100, 50, 10, 5]; for (var i = 0; i < d.length && out.length < 6; i++) { var n = Math.floor(amt / d[i]); amt -= n * d[i]; while (n-- > 0 && out.length < 6) out.push(d[i]); } return out.reverse(); }
+  function BetSpot(p) {
+    var st = stackOf(p.amount || 0), on = p.on;
+    return h("div", { onClick: p.onClick, className: "cg-press", style: { flex: 1, minWidth: 0, textAlign: "center", cursor: p.onClick ? "pointer" : "default" } },
+      h("div", { style: { position: "relative", width: 84, height: 84, margin: "0 auto", borderRadius: "50%", border: "1.5px " + (on ? "solid " + gold : "dashed rgba(232,184,74,.42)"), boxShadow: on ? "0 0 16px rgba(232,184,74,.5), inset 0 0 14px rgba(232,184,74,.22)" : "none", background: "rgba(0,0,0,.22)", display: "flex", alignItems: "center", justifyContent: "center", animation: on ? "cgPulse 2.2s infinite" : "none" } },
+        st.length ? h("div", { style: { position: "relative", width: 48, height: 48 } }, st.map(function (v, i) { return h("div", { key: i, style: { position: "absolute", left: 0, bottom: i * 4 - 6 } }, h(Chip, { value: v, size: 48, bare: i < st.length - 1 })); }))
+          : h("span", { style: { fontFamily: cin, fontSize: 9, letterSpacing: 2, color: "rgba(240,234,224,.4)" } }, "BET")),
+      h("div", { style: { fontFamily: cin, fontSize: 11, letterSpacing: 2, color: on ? gold : cream, marginTop: 7 } }, p.label),
+      h("div", { style: { fontFamily: cin, fontSize: 12, color: gold, minHeight: 16 } }, p.amount > 0 ? sk(p.amount) : ""),
+      p.sub ? h("div", { style: { fontFamily: ser, fontSize: 12, color: "rgba(240,234,224,.55)" } }, p.sub) : null);
+  }
+  function ChipRow(p) {
+    var cap = Math.min(p.max, p.cs.chips);
+    return h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", margin: "14px 4px 6px", opacity: p.disabled ? 0.4 : 1 } },
+      p.amounts.map(function (a) { var ok = !p.disabled && p.bet + a <= cap; return h("div", { key: a, className: "cg-press", onClick: ok ? function () { p.setBet(Math.min(p.bet + a, cap)); } : null, style: { cursor: ok ? "pointer" : "default", opacity: ok ? 1 : 0.35 } }, h(Chip, { value: a, size: 54 })); }),
+      h("div", { className: "cg-press", onClick: !p.disabled && p.bet > 0 ? function () { p.setBet(0); } : null, style: { fontFamily: cin, fontSize: 10, letterSpacing: 2, color: p.bet > 0 ? gold : "rgba(240,234,224,.3)", cursor: "pointer", padding: "10px 4px" } }, "CLEAR"));
+  }
+  function act(label, onClick, enabled, primary) {
+    return h(CB, { key: label, size: "md", className: enabled ? "cg-press" : "", borderColor: enabled ? (primary ? gold : "rgba(255,255,255,0.38)") : "rgba(255,255,255,0.12)", fillColor: primary && enabled ? "linear-gradient(180deg,#a87a1c 0%,#5f400c 100%)" : "linear-gradient(180deg,rgba(44,36,58,.92),rgba(14,10,24,.96))", onClick: enabled ? onClick : null, style: { flex: 1, minWidth: 0, cursor: enabled ? "pointer" : "default", opacity: enabled ? 1 : 0.42 } },
+      h("div", { style: { padding: "15px 6px", textAlign: "center", fontFamily: cin, fontSize: 13, letterSpacing: 3, color: cream, textShadow: "0 1px 2px rgba(0,0,0,.6)" } }, label));
+  }
+  function pill(label, on, onClick, key) {
+    return h(CB, { key: key || label, size: "sm", className: "cg-press", borderColor: on ? gold : "rgba(255,255,255,0.22)", fillColor: on ? "linear-gradient(180deg,#8a6216,#4d330a)" : "rgba(10,6,20,0.7)", onClick: onClick, style: { flex: 1, minWidth: 0, cursor: "pointer" } },
+      h("div", { style: { padding: "9px 2px", textAlign: "center", fontFamily: cin, fontSize: 10.5, letterSpacing: 1.5, color: cream } }, label));
+  }
+  function row(kids, mb) { return h("div", { style: { display: "flex", gap: 8, marginBottom: mb == null ? 8 : mb } }, kids); }
+  function note(t, c) { return h("div", { style: { fontFamily: ser, fontSize: 17, fontStyle: "italic", textAlign: "center", color: c || "rgba(240,234,224,0.9)", padding: "10px 6px", minHeight: 24, lineHeight: 1.35 } }, t); }
+  function lbl(t, v) { return h("div", { style: { textAlign: "center", fontFamily: cin, fontSize: 10, letterSpacing: 3, color: "rgba(240,234,224,0.65)", margin: "12px 0 8px" } }, t, v !== undefined && v !== "" ? h("span", { style: { marginLeft: 10, display: "inline-block", minWidth: 22, padding: "1px 7px", borderRadius: 11, background: "rgba(232,184,74,.18)", border: "1px solid rgba(232,184,74,.55)", color: gold } }, v) : null); }
+  function Banner(p) {
+    return h("div", { style: { textAlign: "center", padding: "6px 0 2px", animation: "cgFade .45s ease" } },
+      h("div", { style: { fontFamily: cin, fontSize: 24, letterSpacing: 4, color: p.win ? gold : cream, textShadow: p.win ? "0 0 18px rgba(232,184,74,.55)" : "none" } }, p.title),
+      p.sub ? h("div", { style: { fontFamily: ser, fontSize: 16, fontStyle: "italic", color: "rgba(240,234,224,.8)", marginTop: 4 } }, p.sub) : null);
+  }
+  function Stage(p) {
+    injectCss();
+    DK.fam = p.family || (/axiom/i.test(String(p.casinoName || "")) ? "axiom" : "solis");
+    return h("div", { style: { position: "absolute", inset: 0, zIndex: 11, background: "#06060F", overflow: "hidden" } },
+      p.interior ? h("div", { style: { position: "absolute", inset: 0, backgroundImage: "url(" + p.interior + ")", backgroundSize: "cover", backgroundPosition: "center", filter: "brightness(0.36) saturate(1.1)" } }) : null,
+      h("div", { style: { position: "absolute", inset: 0, background: "linear-gradient(180deg, rgba(6,6,15,.5) 0%, rgba(6,6,15,.72) 40%, rgba(6,6,15,.95) 100%)" } }),
+      h("button", { "aria-label": "Back", onClick: p.onBack, style: { position: "absolute", top: "calc(14px + env(safe-area-inset-top, 0px))", left: 14, zIndex: 6, width: 40, height: 40, borderRadius: "50%", border: "1px solid rgba(255,255,255,0.35)", background: "rgba(0,0,0,0.5)", color: "#fff", fontSize: 18, cursor: "pointer" } }, "←"),
+      h("div", { style: { position: "absolute", inset: 0, overflowY: "auto", WebkitOverflowScrolling: "touch", padding: "calc(64px + env(safe-area-inset-top, 0px)) 16px calc(28px + env(safe-area-inset-bottom, 0px))", color: cream } },
+        h(CB, { size: "lg", borderColor: "rgba(232,184,74,0.6)", fillColor: (p.art ? "linear-gradient(to top, rgba(7,6,15,0.94) 0%, rgba(7,6,15,0.35) 62%, rgba(7,6,15,0.1) 100%), url(" + p.art + ") center / cover no-repeat" : "rgba(10,6,20,.85)"), style: { marginBottom: 6 } },
+          h("div", { style: { height: 112, display: "flex", flexDirection: "column", justifyContent: "flex-end", padding: "12px 16px" } },
+            h("div", { style: { fontFamily: cin, fontSize: 9, letterSpacing: 3, color: gold } }, String(p.casinoName || "").toUpperCase()),
+            h("div", { style: { fontFamily: cin, fontSize: 27, lineHeight: 1.1, marginTop: 4 } }, p.title))),
+        h("div", { style: { fontFamily: cin, fontSize: 9.5, letterSpacing: 2, textAlign: "center", color: "rgba(240,234,224,0.6)", lineHeight: 1.6, margin: "8px 0 12px" } }, p.rule),
+        p.deck ? h(DeckPick, null) : null,
+        R.Children.toArray(p.children)));
+  }
+  var FELT = "repeating-linear-gradient(45deg, rgba(255,255,255,.015) 0 2px, transparent 2px 5px), radial-gradient(ellipse at 50% 0%, #1f6347 0%, #123f2e 55%, #0a271d 100%)";
+  function Felt(p) { return h(CB, { size: "lg", borderColor: "rgba(232,184,74,0.5)", fillColor: p.fill || FELT, style: { marginBottom: 10 } }, h("div", { style: { padding: p.pad || "14px 10px 12px" } }, R.Children.toArray(p.children))); }
+  function Money(cs, right) { return h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", margin: "8px 2px 0" } }, h("div", { style: { display: "flex", alignItems: "center", gap: 8 } }, h(Chip, { value: 100, size: 26, bare: true }), h("span", { style: { fontFamily: cin, fontSize: 15, letterSpacing: 1 } }, sk(cs.chips))), right ? h("span", { style: { fontFamily: cin, fontSize: 10, letterSpacing: 2, color: gold } }, right) : null); }
+  var RANKS = ["", "A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"], SUITS = ["♠︎", "♥︎", "♦︎", "♣︎"];
+  /* ---------- Solis decks: dark and light colorways ---------- */
+  var DECK_BASE = api.cardBase || (MARK ? String(MARK).replace(/[^\/]*$/, "") + "cards/" : "blob/cards/");
+  var DECK_KEY = "telos-card-deck", SUIT_L = ["S", "H", "D", "C"];
+  var DK = { name: "dark", fam: "solis", subs: [], pulled: false, warmed: {} };
+  function fam() { return DK.fam === "axiom" ? "axiom-" : ""; }
+  function aspect(deck) { return DK.fam === "axiom" && deck === "light" ? 282 / 200 : 280 / 220; }
+  try { var d0 = window.localStorage.getItem(DECK_KEY); if (d0 === "light" || d0 === "dark") DK.name = d0; } catch (e) {}
+  function setDeck(n) {
+    DK.name = n;
+    try { window.localStorage.setItem(DECK_KEY, n); } catch (e) {}
+    try { if (api.store && api.store.set) api.store.set(DECK_KEY, n); } catch (e) {}
+    DK.subs.forEach(function (f) { f(n); });
+  }
+  function useDeck() {
+    var st = R.useState(DK.name), v = st[0], set = st[1];
+    R.useEffect(function () {
+      DK.subs.push(set);
+      if (DK.name !== v) set(DK.name);
+      if (!DK.pulled && api.store && api.store.get) {
+        DK.pulled = true;
+        Promise.resolve(api.store.get(DECK_KEY, null)).then(function (x) { if ((x === "light" || x === "dark") && x !== DK.name) { DK.name = x; DK.subs.forEach(function (f) { f(x); }); } }).catch(function () {});
+      }
+      return function () { DK.subs = DK.subs.filter(function (f) { return f !== set; }); };
+    }, []);
+    return v;
+  }
+  function cardFile(deck, c) { return DECK_BASE + fam() + deck + "-" + SUIT_L[c.s] + RANKS[c.r] + ".webp"; }
+  function warmDeck(deck) {
+    var wk = fam() + deck; if (DK.warmed[wk] || typeof Image === "undefined") return; DK.warmed[wk] = true;
+    var q = [DECK_BASE + fam() + deck + "-back.webp"]; for (var su = 0; su < 4; su++) for (var r = 1; r <= 13; r++) q.push(cardFile(deck, { s: su, r: r }));
+    q.forEach(function (u, i) { setTimeout(function () { var im = new Image(); im.src = u; }, i * 25); });
+  }
+  function Card(p) {
+    var deck = useDeck(), c = p.c, w = p.w || 64, hh = Math.round(w * aspect(deck)), body;
+    if (p.empty) body = h("div", { style: { width: w, height: hh, boxSizing: "border-box", borderRadius: Math.round(w * 0.075), border: "1px dashed rgba(232,184,74,.32)", background: "rgba(0,0,0,.2)" } });
+    else body = h("img", { src: p.hidden ? DECK_BASE + fam() + deck + "-back.webp" : cardFile(deck, c), width: w, height: hh, alt: p.hidden ? "Face-down card" : RANKS[c.r] + " of " + ["spades", "hearts", "diamonds", "clubs"][c.s], draggable: false, style: { display: "block", width: w, height: hh } });
+    return h("div", { style: { filter: p.empty ? "none" : "drop-shadow(0 4px 5px rgba(0,0,0,.6))", animation: p.empty ? "none" : "cgDeal .38s ease both", animationDelay: (p.delay || 0) + "ms", flex: "0 0 auto", marginLeft: p.ml || 0 } }, body);
+  }
+  function DeckPick() {
+    var d = useDeck();
+    R.useEffect(function () { warmDeck(d); }, [d]);
+    function opt(name, label) {
+      var on = d === name;
+      return h(CB, { key: name, size: "sm", className: "cg-press", borderColor: on ? gold : "rgba(255,255,255,0.22)", fillColor: on ? "linear-gradient(180deg,#8a6216,#4d330a)" : "rgba(10,6,20,0.7)", onClick: function () { setDeck(name); }, style: { cursor: "pointer" } },
+        h("div", { style: { display: "flex", alignItems: "center", gap: 8, padding: "5px 12px 5px 7px", fontFamily: cin, fontSize: 10, letterSpacing: 2, color: cream } },
+          h("img", { src: DECK_BASE + fam() + name + "-back.webp", width: 19, height: 24, alt: "", draggable: false, style: { display: "block", width: 19, height: 24, borderRadius: 2 } }), label));
+    }
+    return h("div", { style: { display: "flex", justifyContent: "center", alignItems: "center", gap: 8, margin: "0 0 12px" } },
+      h("span", { style: { fontFamily: cin, fontSize: 9, letterSpacing: 2.5, color: "rgba(240,234,224,.55)", marginRight: 2 } }, (DK.fam === "axiom" ? "AXIOM DECK" : "SOLIS DECK")), opt("dark", "DARK"), opt("light", "LIGHT"));
+  }
+  function cardRow(cards, hideFrom, w) {
+    w = w || 76; var tight = cards.length > 4, ov = tight ? -Math.round(w * 0.36) : 0;
+    return h("div", { style: { display: "flex", gap: tight ? 0 : 6, justifyContent: "center", minHeight: Math.round(w * aspect(DK.name)), flexWrap: "nowrap" } }, cards.map(function (c, i) { return h(Card, { key: i, c: c, hidden: hideFrom != null && i >= hideFrom, delay: i * 90, w: w, ml: i && tight ? ov : 0 }); }));
+  }
+  function newShoe(decks) { var s = []; for (var d = 0; d < decks; d++) for (var su = 0; su < 4; su++) for (var r = 1; r <= 13; r++) s.push({ r: r, s: su }); return shuffle(s); }
+  function spend(upd, amt, back) { upd(function (s) { return Object.assign({}, s, { chips: s.chips - amt + (back || 0), wageredToday: s.wageredToday + amt }); }); }
+  function netText(n) { return n > 0 ? "You win " + sk(n) : n < 0 ? "You lose " + sk(-n) : "Your bet is returned"; }
+
+    function bcVal(c) { return c.r >= 10 ? 0 : c.r; }
+  function bcTot(hd) { return hd.reduce(function (a, c) { return a + bcVal(c); }, 0) % 10; }
+  function bcPlay(draw) {
+    var p = [draw(), draw()], b = [draw(), draw()], pt = bcTot(p), bt = bcTot(b);
+    if (pt < 8 && bt < 8) {
+      var p3 = null;
+      if (pt <= 5) { p3 = draw(); p.push(p3); }
+      if (p3 === null) { if (bt <= 5) b.push(draw()); }
+      else {
+        var v = bcVal(p3), bd = false;
+        if (bt <= 2) bd = true; else if (bt === 3) bd = v !== 8; else if (bt === 4) bd = v >= 2 && v <= 7; else if (bt === 5) bd = v >= 4 && v <= 7; else if (bt === 6) bd = v === 6 || v === 7;
+        if (bd) b.push(draw());
+      }
+    }
+    pt = bcTot(p); bt = bcTot(b);
+    return { p: p, b: b, pt: pt, bt: bt, winner: pt > bt ? "player" : bt > pt ? "banker" : "tie" };
+  }
+  function bcPayout(side, winner, bet) { if (winner === "tie" && side !== "tie") return bet; if (side !== winner) return 0; if (side === "player") return bet * 2; if (side === "banker") return bet + Math.floor(bet * 0.95); return bet + bet * 8; }
+
+  function BaccaratTable(p) {
+    var cs = p.cs, upd = p.upd, shoe = R.useRef(null);
+    var st = R.useState({ side: "player", bet: 0, last: 0, res: null, net: 0, key: 0 }), S = st[0], setS = st[1];
+    function patch(o) { setS(function (s) { return Object.assign({}, s, o); }); }
+    function draw() { if (!shoe.current || shoe.current.length < 40) shoe.current = newShoe(8); return shoe.current.pop(); }
+    function deal() {
+      if (S.bet < 20 || S.bet > cs.chips) return;
+      var bet = S.bet, g = bcPlay(draw), back = bcPayout(S.side, g.winner, bet);
+      spend(upd, bet, back); patch({ res: g, last: bet, net: back - bet, key: S.key + 1 });
+    }
+    function again() { patch({ res: null, bet: Math.min(S.last, cs.chips) }); }
+    var g = S.res, spot = function (side, label, sub) { return h(BetSpot, { key: side, label: label, sub: sub, on: S.side === side, amount: S.side === side ? S.bet : 0, onClick: g ? null : function () { patch({ side: side }); } }); };
+    return h(Stage, { deck: true, title: "Baccarat", rule: "PUNTO BANCO · EIGHT DECKS · BETS 20 TO 1'000", casinoName: p.casinoName, onBack: p.onBack, interior: p.interior, art: p.art },
+      h(Felt, null,
+        lbl("PLAYER", g ? g.pt : ""), g ? cardRow(g.p, null, 72) : h("div", { style: { minHeight: 92 } }),
+        lbl("BANKER", g ? g.bt : ""), g ? cardRow(g.b, null, 72) : h("div", { style: { minHeight: 92 } })),
+      g ? h(Banner, { key: "b" + S.key, win: S.net > 0, title: g.winner === "tie" ? "TIE" : (g.winner === "player" ? "PLAYER" : "BANKER") + " WINS", sub: g.pt + " to " + g.bt + ". " + netText(S.net) + "." }) : note("Choose where to place your bet."),
+      h("div", { style: { display: "flex", gap: 6, margin: "10px 0 0" } }, [spot("player", "PLAYER", "pays 1 to 1"), spot("banker", "BANKER", "pays 0.95 to 1"), spot("tie", "TIE", "pays 8 to 1")]),
+      !g && h(ChipRow, { amounts: [20, 100, 500], cs: cs, bet: S.bet, max: 1000, setBet: function (v) { patch({ bet: v }); } }),
+      Money(cs, g ? "" : "BET " + sk(S.bet)),
+      h("div", { style: { marginTop: 12 } }, g ? act("NEXT HAND", again, true, true) : act("DEAL", deal, S.bet >= 20 && S.bet <= cs.chips, true)));
+  }
+
+  /* ---------------- BLACKJACK ---------------- */
+  function bjVal(hd) { var t = 0, a = 0; hd.forEach(function (c) { if (c.r === 1) { a++; t += 11; } else t += Math.min(c.r, 10); }); while (t > 21 && a > 0) { t -= 10; a--; } return t; }
+  function BlackjackTable(p) {
+    var cs = p.cs, upd = p.upd, shoe = R.useRef(null);
+    var st = R.useState({ phase: "bet", bet: 0, last: 0, player: [], dealer: [], title: "", sub: "", net: null, key: 0 }), g = st[0], setG = st[1];
+    function draw() { if (!shoe.current || shoe.current.length < 60) shoe.current = newShoe(6); return shoe.current.pop(); }
+    function settle(player, dealer, bet, natural) {
+      var dd = dealer.slice(), pv = bjVal(player);
+      if (!natural && pv <= 21) { while (bjVal(dd) < 17) dd.push(draw()); }
+      var dv = bjVal(dd), pBJ = natural && pv === 21, dBJ = natural && dv === 21, back = 0, t, sub = "";
+      if (pv > 21) { t = "BUST"; sub = "Over 21."; } else if (pBJ && dBJ) { back = bet; t = "PUSH"; sub = "Both blackjack."; } else if (pBJ) { back = Math.round(bet * 2.5); t = "BLACKJACK"; sub = "Pays 3 to 2."; }
+      else if (dBJ) { t = "DEALER BLACKJACK"; } else if (dv > 21) { back = bet * 2; t = "YOU WIN"; sub = "Dealer busts."; } else if (pv > dv) { back = bet * 2; t = "YOU WIN"; sub = pv + " to " + dv + "."; }
+      else if (pv < dv) { t = "DEALER WINS"; sub = dv + " to " + pv + "."; } else { back = bet; t = "PUSH"; sub = "Both " + pv + "."; }
+      if (back > 0) upd(function (s) { return Object.assign({}, s, { chips: s.chips + back }); });
+      setG(function (q) { return { phase: "done", bet: bet, last: q.last, player: player, dealer: dd, title: t, sub: sub + " " + netText(back - bet) + ".", net: back - bet, key: q.key + 1 }; });
+    }
+    function deal() {
+      if (g.phase !== "bet" || g.bet < 10 || g.bet > cs.chips) return; var bet = g.bet; spend(upd, bet, 0);
+      var pl = [draw(), draw()], d = [draw(), draw()];
+      if (bjVal(pl) === 21 || bjVal(d) === 21) { settle(pl, d, bet, true); return; }
+      setG({ phase: "player", bet: bet, last: bet, player: pl, dealer: d, title: "", sub: "", net: null, key: g.key });
+    }
+    function hit() { if (g.phase !== "player") return; var pl = g.player.concat([draw()]), v = bjVal(pl); if (v >= 21) { settle(pl, g.dealer, g.bet, false); return; } setG(Object.assign({}, g, { player: pl })); }
+    function stand() { if (g.phase === "player") settle(g.player, g.dealer, g.bet, false); }
+    function dbl() { if (g.phase !== "player" || g.player.length !== 2 || cs.chips < g.bet) return; spend(upd, g.bet, 0); settle(g.player.concat([draw()]), g.dealer, g.bet * 2, false); }
+    function again() { setG({ phase: "bet", bet: Math.min(g.last, cs.chips), last: g.last, player: [], dealer: [], title: "", sub: "", net: null, key: g.key }); }
+    var inPlay = g.phase === "player", done = g.phase === "done";
+    return h(Stage, { deck: true, title: "Blackjack", rule: "SIX DECKS · BLACKJACK PAYS 3 TO 2 · DEALER STANDS ON ALL 17S · BETS 10 TO 1'000", casinoName: p.casinoName, onBack: p.onBack, interior: p.interior, art: p.art },
+      h(Felt, null, lbl("DEALER", g.dealer.length ? (inPlay ? bjVal([g.dealer[0]]) : bjVal(g.dealer)) : ""), g.dealer.length ? cardRow(g.dealer, inPlay ? 1 : null) : h("div", { style: { minHeight: 98 } }),
+        h("div", { style: { height: 14 } }),
+        lbl("YOU", g.player.length ? bjVal(g.player) : ""), g.player.length ? cardRow(g.player) : h("div", { style: { minHeight: 98 } })),
+      done ? h(Banner, { key: "b" + g.key, win: g.net > 0, title: g.title, sub: g.sub }) : note(inPlay ? "Your move." : "Place your bet."),
+      g.phase === "bet" && h("div", { style: { margin: "6px 0 0" } }, h(BetSpot, { label: "YOUR BET", amount: g.bet, on: true })),
+      g.phase === "bet" && h(ChipRow, { amounts: [10, 50, 100, 500], cs: cs, bet: g.bet, max: 1000, setBet: function (v) { setG(function (q) { return Object.assign({}, q, { bet: v }); }); } }),
+      Money(cs, g.phase === "bet" ? "" : "BET " + sk(g.bet)),
+      h("div", { style: { marginTop: 12 } }, g.phase === "bet" ? act("DEAL", deal, g.bet >= 10 && g.bet <= cs.chips, true) : inPlay ? row([act("HIT", hit, true, true), act("STAND", stand, true), act("DOUBLE", dbl, g.player.length === 2 && cs.chips >= g.bet)]) : act("NEXT HAND", again, true, true)));
+  }
+
+  /* ---------------- CRAPS ---------------- */
+    var PRATIO = { 4: 2, 10: 2, 5: 1.5, 9: 1.5, 6: 1.2, 8: 1.2 }, DRATIO = { 4: 0.5, 10: 0.5, 5: 2 / 3, 9: 2 / 3, 6: 5 / 6, 8: 5 / 6 };
+  function crapsResolve(s, a, b) {
+    var t = a + b, line = s.line, odds = s.odds, back = 0, notes = [], phase = s.phase, point = s.point, msg;
+    if (s.phase === "come") line = s.pLine; else odds += s.pOdds;
+    if (s.pField > 0) { if ([3, 4, 9, 10, 11].indexOf(t) >= 0) { back += s.pField * 2; notes.push("Field wins."); } else if (t === 2 || t === 12) { back += s.pField * 3; notes.push("Field pays double."); } else notes.push("Field loses."); }
+    if (s.phase === "come") {
+      if (s.kind === "pass") { if (t === 7 || t === 11) { back += line * 2; msg = "Natural " + t + ". Pass line wins."; line = 0; } else if (t === 2 || t === 3 || t === 12) { msg = "Craps " + t + ". Pass line loses."; line = 0; } else { phase = "point"; point = t; msg = "The point is " + t + "."; } }
+      else { if (t === 2 || t === 3) { back += line * 2; msg = "Craps " + t + ". Don't Pass wins."; line = 0; } else if (t === 12) { back += line; msg = "Twelve. Don't Pass is a push."; line = 0; } else if (t === 7 || t === 11) { msg = "Natural " + t + ". Don't Pass loses."; line = 0; } else { phase = "point"; point = t; msg = "The point is " + t + "."; } }
+    } else if (t === s.point) {
+      if (s.kind === "pass") { back += line * 2 + odds + Math.floor(odds * PRATIO[s.point]); msg = "Point " + t + " made. Pass line wins."; } else msg = "Point " + t + " made. Don't Pass loses.";
+      line = 0; odds = 0; phase = "come"; point = 0;
+    } else if (t === 7) {
+      if (s.kind === "dont") { back += line * 2 + odds + Math.floor(odds * DRATIO[s.point]); msg = "Seven out. Don't Pass wins."; } else msg = "Seven out. Pass line loses.";
+      line = 0; odds = 0; phase = "come"; point = 0;
+    } else msg = "Rolled " + t + ". The point is still " + s.point + ".";
+    return { t: t, line: line, odds: odds, back: back, phase: phase, point: point, msg: msg + (notes.length ? " " + notes.join(" ") : "") };
+  }
+
+  var PIPS = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
+  function Die(p) {
+    var pips = PIPS[p.n] || [];
+    return h("div", { key: p.k, style: { filter: "drop-shadow(0 5px 6px rgba(0,0,0,.6))", animation: p.n ? "cgRoll .55s ease both" : "none" } },
+      h(CB, { size: "md", borderColor: "rgba(232,184,74,.8)", fillColor: "linear-gradient(145deg,#FCF8EC,#DCD0B4)", style: { width: 66, height: 66 } },
+        h("div", { style: { width: 66, height: 66, boxSizing: "border-box", display: "grid", gridTemplateColumns: "repeat(3,1fr)", gridTemplateRows: "repeat(3,1fr)", padding: 12 } },
+          [0, 1, 2, 3, 4, 5, 6, 7, 8].map(function (i) { return h("div", { key: i, style: { display: "flex", alignItems: "center", justifyContent: "center" } }, pips.indexOf(i) >= 0 ? h("div", { style: { width: 10, height: 10, borderRadius: "50%", background: p.n === 1 ? "#B3262E" : "#16121C" } }) : null); }))));
+  }
+  function CrapsTable(p) {
+    var cs = p.cs, upd = p.upd;
+    var st = R.useState({ phase: "come", point: 0, kind: "pass", line: 0, odds: 0, pLine: 0, pOdds: 0, pField: 0, spot: "line", dice: [0, 0], msg: "Place a line bet, then roll.", rolls: 0, back: 0 }), S = st[0], setS = st[1];
+    function patch(o) { setS(function (s) { return Object.assign({}, s, o); }); }
+    var come = S.phase === "come", take = (come ? S.pLine : S.pOdds) + S.pField, can = take <= cs.chips && (come ? S.pLine >= 10 : true);
+    function roll() {
+      if (!can) return; var a = rnd(6) + 1, b = rnd(6) + 1, r = crapsResolve(S, a, b);
+      spend(upd, take, r.back);
+      patch({ dice: [a, b], phase: r.phase, point: r.point, line: r.line, odds: r.odds, pOdds: 0, pField: 0, msg: r.msg, rolls: S.rolls + 1, back: r.back - take });
+    }
+    var cur = S.spot === "line" ? S.pLine : S.spot === "odds" ? S.pOdds : S.pField, mx = S.spot === "line" ? 500 : S.spot === "odds" ? S.line : 200;
+    function setCur(v) { patch(S.spot === "line" ? { pLine: v } : S.spot === "odds" ? { pOdds: v } : { pField: v }); }
+    var spots = come ? [h(BetSpot, { key: "p", label: "PASS", sub: "1 to 1", on: S.spot === "line" && S.kind === "pass", amount: S.kind === "pass" ? S.pLine : 0, onClick: function () { patch({ kind: "pass", spot: "line" }); } }),
+      h(BetSpot, { key: "d", label: "DON'T PASS", sub: "1 to 1", on: S.spot === "line" && S.kind === "dont", amount: S.kind === "dont" ? S.pLine : 0, onClick: function () { patch({ kind: "dont", spot: "line" }); } })]
+      : [h(BetSpot, { key: "l", label: S.kind === "pass" ? "PASS LINE" : "DON'T PASS", sub: "locked in", on: false, amount: S.line }), h(BetSpot, { key: "o", label: "ODDS", sub: "true odds", on: S.spot === "odds", amount: S.pOdds || S.odds, onClick: function () { patch({ spot: "odds" }); } })];
+    spots.push(h(BetSpot, { key: "f", label: "FIELD", sub: "one roll", on: S.spot === "field", amount: S.pField, onClick: function () { patch({ spot: "field" }); } }));
+    return h(Stage, { title: "Craps", rule: "PASS / DON'T PASS · ODDS UP TO 1X · FIELD PAYS 1 TO 1, 2 AND 12 PAY 2 TO 1", casinoName: p.casinoName, onBack: p.onBack, interior: p.interior, art: p.art },
+      h(Felt, null,
+        h("div", { style: { display: "flex", alignItems: "center", justifyContent: "center", gap: 18, padding: "12px 0 6px" } },
+          h(Die, { n: S.dice[0], k: "a" + S.rolls }), h(Die, { n: S.dice[1], k: "b" + S.rolls }),
+          h("div", { style: { width: 62, height: 62, borderRadius: "50%", background: come ? "#1b1b22" : "#F0EAE0", color: come ? "#cfc7b8" : "#16121C", border: "2px solid " + gold, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", fontFamily: cin, boxShadow: "0 4px 8px rgba(0,0,0,.5)" } }, h("span", { style: { fontSize: 8, letterSpacing: 2 } }, come ? "OFF" : "ON"), h("span", { style: { fontSize: 20, fontWeight: 700 } }, come ? "–" : S.point)))),
+      S.rolls ? h(Banner, { key: "b" + S.rolls, win: S.back > 0, title: S.dice[0] + S.dice[1] + (S.back > 0 ? "  ·  +" + sk(S.back) : S.back < 0 ? "  ·  −" + sk(-S.back) : ""), sub: S.msg }) : note(S.msg),
+      h("div", { style: { display: "flex", gap: 6, margin: "10px 0 0" } }, spots),
+      h(ChipRow, { amounts: [10, 50, 100], cs: cs, bet: cur, max: mx, setBet: setCur }),
+      Money(cs, take ? "ON THE FELT " + sk(take) : ""),
+      h("div", { style: { marginTop: 12 } }, act("ROLL", roll, can, true)));
+  }
+
+  /* ---------------- TEXAS HOLD'EM ---------------- */
+    var PK_NAMES = ["Highcard", "Pair", "Two pair", "Three of a kind", "Straight", "Flush", "Full house", "Four of a kind", "Straight flush"];
+  function pk5(cs5) {
+    var ranks = cs5.map(function (c) { return c.k; }).sort(function (a, b) { return b - a; }), flush = cs5.every(function (c) { return c.s === cs5[0].s; }), cnt = {};
+    ranks.forEach(function (r) { cnt[r] = (cnt[r] || 0) + 1; });
+    var groups = Object.keys(cnt).map(function (r) { return { r: +r, n: cnt[r] }; }).sort(function (a, b) { return b.n - a.n || b.r - a.r; }), st = 0;
+    if (groups.length === 5) { if (ranks[0] - ranks[4] === 4) st = ranks[0]; else if (ranks[0] === 14 && ranks[1] === 5 && ranks[4] === 2) st = 5; }
+    var kick = groups.map(function (g) { return g.r; });
+    if (st && flush) return [8, st]; if (groups[0].n === 4) return [7].concat(kick); if (groups[0].n === 3 && groups[1].n === 2) return [6].concat(kick);
+    if (flush) return [5].concat(ranks); if (st) return [4, st]; if (groups[0].n === 3) return [3].concat(kick);
+    if (groups[0].n === 2 && groups[1].n === 2) return [2].concat(kick); if (groups[0].n === 2) return [1].concat(kick); return [0].concat(ranks);
+  }
+  function cmpS(a, b) { for (var i = 0; i < Math.max(a.length, b.length); i++) { var d = (a[i] || 0) - (b[i] || 0); if (d) return d; } return 0; }
+  function pkBest(cards) {
+    var best = null, n = cards.length;
+    (function rec(start, pick) { if (pick.length === 5) { var s = pk5(pick); if (!best || cmpS(s, best) > 0) best = s; return; } for (var i = start; i < n; i++) { pick.push(cards[i]); rec(i + 1, pick); pick.pop(); } })(0, []);
+    return best;
+  }
+  function pkDeck() { var d = newShoe(1); d.forEach(function (c) { c.k = c.r === 1 ? 14 : c.r; }); return d; }
+  function pkPost(T, i, amt) { var P = T.players[i]; P.put += amt; P.total += amt; T.pot += amt; }
+  function pkBet(T) { return T.street < 2 ? 20 : 40; }
+  function pkStart(btn) {
+    var T = { deck: pkDeck(), board: [], btn: btn, street: 0, pot: 0, level: 20, raises: 1, need: [], actor: 0, over: false, msg: "", payout: [0, 0, 0], summary: "",
+      players: [{ name: "You" }, { name: "Marlo" }, { name: "Iris" }].map(function (p) { p.hole = []; p.folded = false; p.total = 0; p.put = 0; return p; }) };
+    for (var k = 0; k < 2; k++) for (var i = 0; i < 3; i++) T.players[i].hole.push(T.deck.pop());
+    pkPost(T, (btn + 1) % 3, 10); pkPost(T, (btn + 2) % 3, 20);
+    T.need = [btn, (btn + 1) % 3, (btn + 2) % 3]; T.actor = T.need[0];
+    T.msg = "Blinds 10 and 20 posted.";
+    return T;
+  }
+  function pkNeedAfter(T, i) { var a = []; for (var k = 1; k < 3; k++) { var j = (i + k) % 3; if (!T.players[j].folded) a.push(j); } return a; }
+  function pkAct(T, i, a) {
+    var P = T.players[i], who = P.name;
+    if (a === "fold") { P.folded = true; T.need = T.need.filter(function (x) { return x !== i; }); T.msg = who + (i === 0 ? " fold." : " folds."); }
+    else if (a === "raise" && T.raises < 4) { var nl = T.level + pkBet(T), was = T.level; pkPost(T, i, nl - P.put); T.level = nl; T.raises++; T.need = pkNeedAfter(T, i); T.msg = who + (i === 0 ? (was ? " raise to " : " bet ") : (was ? " raises to " : " bets ")) + nl + "."; }
+    else { var d = T.level - P.put; if (d > 0) pkPost(T, i, d); T.need = T.need.filter(function (x) { return x !== i; }); T.msg = who + (d > 0 ? (i === 0 ? " call " : " calls ") + d + "." : (i === 0 ? " check." : " checks.")); }
+    pkFlow(T);
+  }
+  function pkFlow(T) {
+    var alive = [0, 1, 2].filter(function (i) { return !T.players[i].folded; });
+    if (alive.length === 1) { pkFinish(T, alive, false); return; }
+    if (T.need.length === 0) { pkNextStreet(T); return; }
+    T.actor = T.need[0];
+  }
+  function pkNextStreet(T) {
+    T.street++;
+    if (T.street > 3) { pkShowdown(T); return; }
+    T.players.forEach(function (p) { p.put = 0; }); T.level = 0; T.raises = 0;
+    if (T.street === 1) T.board.push(T.deck.pop(), T.deck.pop(), T.deck.pop()); else T.board.push(T.deck.pop());
+    T.need = []; for (var k = 1; k <= 3; k++) { var j = (T.btn + k) % 3; if (!T.players[j].folded) T.need.push(j); }
+    T.actor = T.need[0];
+  }
+  function pkShowdown(T) {
+    var best = null, win = [];
+    [0, 1, 2].forEach(function (i) { var P = T.players[i]; if (P.folded) return; P.score = pkBest(P.hole.concat(T.board)); var c = best ? cmpS(P.score, best) : 1; if (c > 0) { best = P.score; win = [i]; } else if (c === 0) win.push(i); });
+    pkFinish(T, win, true);
+  }
+  function pkFinish(T, winners, show) {
+    T.over = true; T.show = show; var share = Math.floor(T.pot / winners.length), rem = T.pot - share * winners.length;
+    winners.forEach(function (i, n) { T.payout[i] = share + (n === 0 ? rem : 0); });
+    var names = winners.map(function (i) { return T.players[i].name; }).join(" and ");
+    T.summary = show ? names + (winners.length > 1 ? " split the pot of " : " wins the pot of ") + T.pot + " with " + PK_NAMES[T.players[winners[0]].score[0]] + "." : names + " wins the pot of " + T.pot + ".";
+  }
+  function pkStrength(T, i) {
+    var P = T.players[i], s;
+    if (T.street === 0) {
+      var a = P.hole[0].k, b = P.hole[1].k, hi = Math.max(a, b), lo = Math.min(a, b);
+      if (a === b) s = 0.5 + (hi - 2) * 0.035; else { s = 0.18 + (hi - 2) * 0.022 + (lo - 2) * 0.018; if (P.hole[0].s === P.hole[1].s) s += 0.05; if (hi - lo <= 2) s += 0.04; }
+    } else { var sc = pkBest(P.hole.concat(T.board)); s = [0.2, 0.46, 0.64, 0.75, 0.82, 0.86, 0.92, 0.97, 1][sc[0]]; if (sc[0] === 1 && T.board.length) { var top = Math.max.apply(null, T.board.map(function (c) { return c.k; })); if (sc[1] >= top) s += 0.06; } }
+    return s + (rnd(100) - 50) / 600;
+  }
+  function pkBot(T) {
+    var i = T.actor, P = T.players[i], toCall = T.level - P.put, s = pkStrength(T, i), bluff = rnd(100) < 7, a;
+    if (toCall > 0) { if (s < 0.3 + T.street * 0.035 && !bluff) a = "fold"; else if (s > 0.64 || bluff) a = rnd(100) < 60 ? "raise" : "call"; else a = "call"; }
+    else a = (s > 0.56 && rnd(100) < 65) || bluff ? "raise" : "call";
+    pkAct(T, i, a);
+  }
+
+  function HoldemTable(p) {
+    var cs = p.cs, upd = p.upd, settled = R.useRef(true);
+    var st = R.useState({ T: null, btn: 0 }), S = st[0], setS = st[1], T = S.T;
+    function start(btn) { settled.current = false; setS({ T: pkStart(btn), btn: btn }); }
+    R.useEffect(function () {
+      if (!T || T.over || T.actor === 0) return;
+      var tm = setTimeout(function () { setS(function (s) { if (s.T !== T) return s; var N = clone(s.T); pkBot(N); return { T: N, btn: s.btn }; }); }, 850);
+      return function () { clearTimeout(tm); };
+    }, [T]);
+    R.useEffect(function () { if (T && T.over && !settled.current) { settled.current = true; spend(upd, T.players[0].total, T.payout[0] || 0); } }, [T]);
+    function leave() { if (T && !T.over && !settled.current) { settled.current = true; spend(upd, T.players[0].total, 0); } p.onBack(); }
+    function doAct(a) { var N = clone(T); pkAct(N, 0, a); setS({ T: N, btn: S.btn }); }
+    var shown = T && !settled.current ? cs.chips - T.players[0].total : cs.chips;
+    var me = T && T.players[0], toCall = T ? T.level - me.put : 0, myTurn = T && !T.over && T.actor === 0, kids = [];
+    if (!T) {
+      kids = [h(Felt, null, note("Fixed limit, 20 and 40. Blinds are 10 and 20. You play two house players, who stake from the house bankroll. You need 500 chips to sit."), h("div", { style: { display: "flex", justifyContent: "center", gap: 10, padding: "8px 0" } }, [20, 50, 100].map(function (v) { return h(Chip, { key: v, value: v, size: 46 }); }))),
+        Money({ chips: cs.chips }, ""), h("div", { style: { marginTop: 12 } }, act("DEAL ME IN", function () { start(S.btn); }, cs.chips >= 500, true)), cs.chips < 500 ? note("Visit the cashier for more chips.") : null];
+    } else {
+      var plate = function (i) {
+        var P = T.players[i], reveal = T.over && T.show && !P.folded, turn = !T.over && T.actor === i;
+        return h("div", { key: i, style: { flex: 1, textAlign: "center", opacity: P.folded ? 0.45 : 1 } },
+          h(CB, { size: "sm", borderColor: turn ? gold : "rgba(255,255,255,.25)", fillColor: "rgba(8,6,16,.7)", style: { display: "inline-block", marginBottom: 8 } }, h("div", { style: { padding: "5px 12px", fontFamily: cin, fontSize: 10, letterSpacing: 2 } }, P.name.toUpperCase() + (T.btn === i ? "  ·  D" : "") + (P.folded ? "  ·  FOLDED" : ""))),
+          h("div", { style: { display: "flex", justifyContent: "center", gap: 4 } }, P.hole.map(function (c, k) { return h(Card, { key: k, c: c, hidden: !reveal, w: 46, delay: k * 80 }); })));
+      };
+      var slots = []; for (var k = 0; k < 5; k++) slots.push(T.board[k] ? h(Card, { key: "b" + k, c: T.board[k], w: 56, delay: 0 }) : h(Card, { key: "e" + k, empty: true, w: 56 }));
+      kids = [h(Felt, null, h("div", { style: { display: "flex", gap: 8, marginBottom: 14 } }, [plate(1), plate(2)]),
+        h("div", { style: { display: "flex", gap: 5, justifyContent: "center" } }, slots),
+        h("div", { style: { display: "flex", alignItems: "center", justifyContent: "center", gap: 10, margin: "12px 0 4px" } }, h(Chip, { value: 100, size: 30, bare: true }), h("span", { style: { fontFamily: cin, fontSize: 13, letterSpacing: 3, color: gold } }, "POT " + sk(T.pot)), h("span", { style: { fontFamily: cin, fontSize: 10, letterSpacing: 2, color: "rgba(240,234,224,.55)" } }, T.over ? "" : ["PRE-FLOP", "FLOP", "TURN", "RIVER"][T.street])),
+        lbl("YOU" + (T.btn === 0 ? "  ·  D" : ""), T.over && T.show && !me.folded ? PK_NAMES[me.score[0]] : ""), cardRow(me.hole, null, 72)),
+        T.over ? h(Banner, { key: "o" + T.pot + T.street, win: T.payout[0] - me.total > 0, title: T.payout[0] - me.total > 0 ? "YOU WIN" : T.payout[0] - me.total < 0 ? "HAND OVER" : "EVEN", sub: T.summary + " " + netText(T.payout[0] - me.total) + "." }) : note(T.msg),
+        Money({ chips: shown }, "YOUR BET " + sk(me.total))];
+      if (T.over) { kids.push(h("div", { style: { marginTop: 12 } }, act("NEXT HAND", function () { start((S.btn + 1) % 3); }, cs.chips >= 500, true))); if (cs.chips < 500) kids.push(note("You need 500 chips to sit. Visit the cashier.")); }
+      else if (myTurn) { var rc = T.level + pkBet(T) - me.put; kids.push(h("div", { style: { marginTop: 12 } }, row([act("FOLD", function () { doAct("fold"); }, true), act(toCall > 0 ? "CALL " + toCall : "CHECK", function () { doAct("call"); }, true, true), act((T.level ? "RAISE " : "BET ") + rc, function () { doAct("raise"); }, T.raises < 4)]))); }
+      else kids.push(note("Waiting for " + T.players[T.actor].name + "…"));
+    }
+    return h(Stage, { deck: true, title: "Texas Hold'em", rule: "FIXED LIMIT · BLINDS 10 / 20 · BETS 20, THEN 40 · NO RAKE", casinoName: p.casinoName, onBack: leave, interior: p.interior, art: p.art }, F(kids));
+  }
+
+  /* ---------------- MAHJONG ---------------- */
+    var MJ_SUIT = ["萬", "筒", "索"], MJ_HON = ["東", "南", "西", "北", "中", "發", "白"];
+  var MJ_UNITS = [0, 1, 2, 4, 6, 8], MJ_NAMES = ["You", "Kestrel", "Marlo", "Iris"];
+  function mjSets(c, n, mode) {
+    var i = 0; while (i < 34 && c[i] === 0) i++;
+    if (i === 34) return n === 0; if (n === 0) return false;
+    if (mode !== 2 && c[i] >= 3) { c[i] -= 3; var ok = mjSets(c, n - 1, mode); c[i] += 3; if (ok) return true; }
+    if (mode !== 1 && i < 27 && i % 9 <= 6 && c[i + 1] > 0 && c[i + 2] > 0) { c[i]--; c[i + 1]--; c[i + 2]--; var ok2 = mjSets(c, n - 1, mode); c[i]++; c[i + 1]++; c[i + 2]++; if (ok2) return true; }
+    return false;
+  }
+  function mjWinMode(c, fixed, mode) {
+    var need = 4 - fixed, tot = 0; for (var q = 0; q < 34; q++) tot += c[q];
+    if (tot !== need * 3 + 2) return false;
+    for (var p = 0; p < 34; p++) if (c[p] >= 2) { c[p] -= 2; var ok = mjSets(c, need, mode); c[p] += 2; if (ok) return true; }
+    return false;
+  }
+  function mjSevenPairs(c) { var tot = 0, pr = 0; for (var i = 0; i < 34; i++) { tot += c[i]; if (c[i] === 2) pr++; } return tot === 14 && pr === 7; }
+  function mjCounts(tiles) { var c = []; for (var i = 0; i < 34; i++) c.push(0); tiles.forEach(function (t) { c[t]++; }); return c; }
+  function mjIsWin(tiles, melds) { var c = mjCounts(tiles); return mjWinMode(c, melds.length, 0) || (melds.length === 0 && mjSevenPairs(c)); }
+  function mjScore(tiles, melds, self) {
+    var c = mjCounts(tiles), notes = [], fan = 0, all = c.slice();
+    melds.forEach(function (m) { if (m.type === "pung") all[m.tile] += 3; else m.tiles.forEach(function (t) { all[t]++; }); });
+    var suits = {}, hon = false; for (var i = 0; i < 34; i++) if (all[i]) { if (i < 27) suits[Math.floor(i / 9)] = 1; else hon = true; }
+    var ns = Object.keys(suits).length;
+    if (melds.length === 0 && mjSevenPairs(c)) { fan += 4; notes.push("Seven pairs"); }
+    else {
+      var allPung = melds.every(function (m) { return m.type === "pung"; }) && mjWinMode(c.slice(), melds.length, 1);
+      if (allPung) { fan += 3; notes.push("All pungs"); }
+      else if (!hon && melds.every(function (m) { return m.type === "chow"; }) && mjWinMode(c.slice(), melds.length, 2)) { fan += 1; notes.push("All chows"); }
+    }
+    if (ns === 0) { fan += 6; notes.push("All honors"); } else if (ns === 1 && !hon) { fan += 6; notes.push("Full flush"); } else if (ns === 1 && hon) { fan += 3; notes.push("Half flush"); }
+    for (var d = 31; d <= 33; d++) if (all[d] >= 3) { fan += 1; notes.push("Dragon pung"); }
+    if (self) { fan += 1; notes.push("Self-draw"); }
+    if (fan === 0) { fan = 1; notes.push("Winning hand"); }
+    return { fan: fan, notes: notes };
+  }
+  function mjNew(A) {
+    var wall = []; for (var t = 0; t < 34; t++) for (var k = 0; k < 4; k++) wall.push(t); shuffle(wall);
+    var M = { wall: wall, hands: [[], [], [], []], melds: [[], [], [], []], disc: [[], [], [], []], turn: 0, phase: "discard", last: null, over: false, msg: "", A: A, canWin: false, opts: null, result: null, drawn: null };
+    for (var i = 0; i < 4; i++) for (var j = 0; j < 13; j++) M.hands[i].push(M.wall.pop());
+    M.hands.forEach(function (hd) { hd.sort(function (a, b) { return a - b; }); });
+    mjTurnStart(M, 0); return M;
+  }
+  function mjTurnStart(M, i) {
+    M.turn = i;
+    if (M.wall.length === 0) { M.over = true; M.result = { draw: true }; M.msg = "The wall is empty. The hand is drawn and no chips change hands."; return; }
+    var t = M.wall.pop(); M.hands[i].push(t); M.drawn = t; M.phase = "discard"; M.canWin = false; M.opts = null;
+    if (mjIsWin(M.hands[i], M.melds[i])) { if (i === 0) { M.canWin = true; M.msg = "You can declare a win."; } else { mjWin(M, i, null); return; } }
+    else M.msg = i === 0 ? "Your turn. Tap a tile to discard it." : MJ_NAMES[i] + " is thinking…";
+  }
+  function mjWin(M, j, from) {
+    var tiles = M.hands[j].slice(); if (from != null) tiles.push(M.last.tile);
+    var sc = mjScore(tiles, M.melds[j], from == null), units = MJ_UNITS[Math.min(5, sc.fan)], delta = 0;
+    if (j === 0) delta = units * M.A; else if (from == null || from === 0) delta = -units * M.A;
+    M.over = true; M.canWin = false; M.opts = null; M.phase = "over";
+    M.result = { winner: j, from: from, fan: sc.fan, notes: sc.notes, delta: delta, tiles: tiles.slice().sort(function (a, b) { return a - b; }) };
+    M.msg = (j === 0 ? "You win" : MJ_NAMES[j] + " wins") + (from == null ? " by self-draw" : " on " + (from === 0 ? "your" : MJ_NAMES[from] + "'s") + " discard") + ".";
+  }
+  function mjChowCombos(hand, t) {
+    var out = []; if (t >= 27) return out; var r = t % 9, c = mjCounts(hand);
+    [[-2, -1], [-1, 1], [1, 2]].forEach(function (d) { var a = r + d[0], b = r + d[1]; if (a >= 0 && b <= 8 && c[t + d[0]] > 0 && c[t + d[1]] > 0) out.push([t + d[0], t + d[1]]); });
+    return out;
+  }
+  function mjDiscard(M, i, tile) {
+    var ix = M.hands[i].indexOf(tile); M.hands[i].splice(ix, 1); M.hands[i].sort(function (a, b) { return a - b; });
+    M.disc[i].push(tile); M.last = { tile: tile, from: i }; M.canWin = false; M.drawn = null;
+    mjAfter(M, false);
+  }
+  function mjAfter(M, skipHuman) {
+    var from = M.last.from, t = M.last.tile, i;
+    if (!skipHuman && from !== 0 && mjIsWin(M.hands[0].concat([t]), M.melds[0])) { M.phase = "claim"; M.opts = { win: true, pung: mjCounts(M.hands[0])[t] >= 2, chow: from === 3 ? mjChowCombos(M.hands[0], t) : [] }; M.msg = MJ_NAMES[from] + " discards a tile you can win on."; return; }
+    for (var k = 1; k <= 3; k++) { i = (from + k) % 4; if (i !== 0 && mjIsWin(M.hands[i].concat([t]), M.melds[i])) { mjWin(M, i, from); return; } }
+    if (!skipHuman && from !== 0) { var pg = mjCounts(M.hands[0])[t] >= 2, ch = from === 3 ? mjChowCombos(M.hands[0], t) : []; if (pg || ch.length) { M.phase = "claim"; M.opts = { win: false, pung: pg, chow: ch }; M.msg = MJ_NAMES[from] + " discards. You may claim it."; return; } }
+    for (var k2 = 1; k2 <= 3; k2++) { i = (from + k2) % 4; if (i !== 0 && i !== from && mjCounts(M.hands[i])[t] >= 2 && (t >= 27 || rnd(100) < 35)) { mjPung(M, i, t, from); return; } }
+    mjTurnStart(M, (from + 1) % 4);
+  }
+  function mjPung(M, j, t, from) {
+    for (var n = 0; n < 2; n++) M.hands[j].splice(M.hands[j].indexOf(t), 1);
+    M.disc[from].pop(); M.melds[j].push({ type: "pung", tile: t }); M.turn = j; M.phase = "discard"; M.opts = null; M.canWin = false; M.drawn = null;
+    M.msg = (j === 0 ? "You pung" : MJ_NAMES[j] + " pungs") + ". Discard a tile.";
+  }
+  function mjChow(M, pair) {
+    var t = M.last.tile; pair.forEach(function (x) { M.hands[0].splice(M.hands[0].indexOf(x), 1); });
+    M.disc[M.last.from].pop(); M.melds[0].push({ type: "chow", tiles: [t].concat(pair).sort(function (a, b) { return a - b; }) }); M.turn = 0; M.phase = "discard"; M.opts = null; M.drawn = null; M.msg = "You chow. Discard a tile.";
+  }
+  function mjBotDiscard(M, i) {
+    var hd = M.hands[i], c = mjCounts(hd), best = null, bs = 1e9;
+    hd.forEach(function (t) { var s = c[t] * 3; if (t < 27) { var r = t % 9; if (r > 0 && c[t - 1]) s += 1.5; if (r < 8 && c[t + 1]) s += 1.5; if (r > 1 && c[t - 2]) s += 0.7; if (r < 7 && c[t + 2]) s += 0.7; if (r === 0 || r === 8) s -= 0.4; } else if (c[t] === 1) s -= 1; s += rnd(100) / 200; if (s < bs) { bs = s; best = t; } });
+    mjDiscard(M, i, best);
+  }
+
+  function MjTile(p) {
+    var t = p.t, suited = t < 27, col = suited ? ["#B3262E", "#1F5FA8", "#1E7A3E"][Math.floor(t / 9)] : (t === 31 ? "#B3262E" : t === 32 ? "#1E7A3E" : t === 33 ? "#4a4a55" : "#16121C");
+    var w = p.small ? 25 : 38, hh = p.small ? 35 : 54, d = p.small ? 3 : 5;
+    return h("div", { onClick: p.onClick || null, className: p.onClick ? "cg-press" : "", style: { width: w, height: hh + d, flex: "0 0 auto", marginLeft: p.gap ? 10 : 0, cursor: p.onClick ? "pointer" : "default", transform: p.sel ? "translateY(-7px)" : "none", filter: "drop-shadow(0 3px 3px rgba(0,0,0,.5))" } },
+      h("div", { style: { width: "100%", height: hh, borderRadius: p.small ? 4 : 6, background: "linear-gradient(165deg,#FCF8EA,#E7DDC3)", borderBottom: d + "px solid #1d6b57", border: "1px solid rgba(232,184,74,.55)", borderBottomWidth: d, borderBottomColor: "#1d6b57", boxSizing: "content-box", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", color: col, fontFamily: cin, fontWeight: 700, lineHeight: 1.05, outline: p.sel ? "2px solid " + gold : "none" } },
+        suited ? [h("span", { key: "a", style: { fontSize: p.small ? 13 : 20 } }, String(t % 9 + 1)), h("span", { key: "b", style: { fontSize: p.small ? 10 : 15, fontFamily: "'Noto Serif SC','Songti SC',serif" } }, MJ_SUIT[Math.floor(t / 9)])] : h("span", { style: { fontSize: p.small ? 15 : 24, fontFamily: "'Noto Serif SC','Songti SC',serif" } }, MJ_HON[t - 27])));
+  }
+  function tileWrap(tiles, small, extra) { return h("div", { style: Object.assign({ display: "flex", gap: small ? 2 : 4, flexWrap: "wrap" }, extra || {}) }, tiles); }
+  function meldTiles(m) { return m.type === "pung" ? [m.tile, m.tile, m.tile] : m.tiles; }
+  function MahjongTable(p) {
+    var cs = p.cs, upd = p.upd, settled = R.useRef(true);
+    var st = R.useState({ M: null, A: 20 }), S = st[0], setS = st[1], M = S.M;
+    function start() { settled.current = false; setS({ M: mjNew(S.A), A: S.A }); }
+    function mut(fn) { setS(function (s) { var N = clone(s.M); fn(N); return { M: N, A: s.A }; }); }
+    R.useEffect(function () {
+      if (!M || M.over || M.phase !== "discard" || M.turn === 0) return;
+      var tm = setTimeout(function () { setS(function (s) { if (s.M !== M) return s; var N = clone(s.M); mjBotDiscard(N, N.turn); return { M: N, A: s.A }; }); }, 750);
+      return function () { clearTimeout(tm); };
+    }, [M]);
+    R.useEffect(function () { if (M && M.over && !settled.current) { settled.current = true; var d = M.result && M.result.delta || 0; if (d) upd(function (s) { return Object.assign({}, s, { chips: s.chips + d, wageredToday: s.wageredToday + Math.abs(d) }); }); } }, [M]);
+    var kids;
+    if (!M) {
+      kids = [h(Felt, null, note("Four players: you and three house players. Win with four sets and a pair. Hands pay by value, in units of your stake. No flowers and no kongs in this version."), lbl("STAKE PER UNIT"), h("div", { style: { display: "flex", justifyContent: "space-around", padding: "4px 0 8px" } }, [20, 50, 100, 200].map(function (a) { return h("div", { key: a, className: "cg-press", onClick: function () { setS({ M: null, A: a }); }, style: { cursor: "pointer", opacity: S.A === a ? 1 : 0.45, transform: S.A === a ? "scale(1.12)" : "none" } }, h(Chip, { value: a, size: 54 })); }))),
+        Money(cs, "SIT-DOWN NEEDS " + sk(S.A * 8)), h("div", { style: { marginTop: 12 } }, act("DEAL", start, cs.chips >= S.A * 8, true)), cs.chips < S.A * 8 ? note("Visit the cashier or lower the stake.") : null];
+    } else {
+      var oppRow = function (i) {
+        return h("div", { key: i, style: { flex: 1, minWidth: 0 } },
+          h("div", { style: { fontFamily: cin, fontSize: 9, letterSpacing: 2, color: M.turn === i && !M.over ? gold : "rgba(240,234,224,0.7)", marginBottom: 4 } }, MJ_NAMES[i].toUpperCase() + " · " + M.hands[i].length),
+          tileWrap(M.melds[i].map(function (m, k) { return h("div", { key: k, style: { display: "flex", gap: 1, marginRight: 4 } }, meldTiles(m).map(function (t, q) { return h(MjTile, { key: q, t: t, small: true }); })); }), true, { marginBottom: 3 }),
+          tileWrap(M.disc[i].map(function (t, k) { return h(MjTile, { key: k, t: t, small: true }); }), true));
+      };
+      var hd = M.hands[0].slice(), dr = null;
+      if (M.phase === "discard" && M.turn === 0 && M.drawn != null && !M.over && hd.length % 3 === 2) { var ix = hd.lastIndexOf(M.drawn); dr = M.drawn; hd.splice(ix, 1); }
+      var mine = hd.map(function (t, k) { return h(MjTile, { key: "h" + k, t: t, onClick: (M.phase === "discard" && M.turn === 0 && !M.over) ? function () { mut(function (N) { mjDiscard(N, 0, t); }); } : null }); });
+      if (dr != null) mine.push(h(MjTile, { key: "d", t: dr, gap: true, sel: true, onClick: function () { mut(function (N) { mjDiscard(N, 0, dr); }); } }));
+      kids = [h(Felt, null, h("div", { style: { display: "flex", gap: 8, marginBottom: 8 } }, [oppRow(1), oppRow(2), oppRow(3)]),
+        h("div", { style: { textAlign: "center", fontFamily: cin, fontSize: 10, letterSpacing: 3, color: gold, margin: "8px 0" } }, "WALL " + M.wall.length + "  ·  STAKE " + sk(M.A)),
+        lbl("YOUR DISCARDS"), tileWrap(M.disc[0].map(function (t, k) { return h(MjTile, { key: k, t: t, small: true }); }), true, { justifyContent: "center", minHeight: 38 })),
+        h(Felt, { fill: "linear-gradient(180deg,rgba(18,40,32,.96),rgba(8,22,18,.98))" },
+          M.melds[0].length ? tileWrap(M.melds[0].map(function (m, k) { return h("div", { key: k, style: { display: "flex", gap: 2, marginRight: 8 } }, meldTiles(m).map(function (t, q) { return h(MjTile, { key: q, t: t, small: true }); })); }), true, { marginBottom: 8, justifyContent: "center" }) : null,
+          tileWrap(mine, false, { justifyContent: "center", paddingTop: 8 })),
+        M.over ? null : note(M.msg)];
+      if (M.canWin && !M.over) kids.push(h("div", { key: "cw", style: { marginBottom: 8 } }, act("DECLARE WIN", function () { mut(function (N) { mjWin(N, 0, null); }); }, true, true)));
+      if (M.phase === "claim" && M.opts && !M.over) {
+        var b = [];
+        if (M.opts.win) b.push(act("WIN", function () { mut(function (N) { mjWin(N, 0, N.last.from); }); }, true, true));
+        if (M.opts.pung) b.push(act("PUNG", function () { mut(function (N) { mjPung(N, 0, N.last.tile, N.last.from); }); }, true));
+        M.opts.chow.forEach(function (pr) { b.push(act("CHOW " + (pr[0] % 9 + 1) + (pr[1] % 9 + 1), function () { mut(function (N) { mjChow(N, pr); }); }, true)); });
+        b.push(act("PASS", function () { mut(function (N) { mjAfter(N, true); }); }, true));
+        kids.push(h("div", { key: "cl" }, row(b)));
+      }
+      kids.push(Money(cs, ""));
+      if (M.over) {
+        var r = M.result;
+        if (r && !r.draw) kids.push(h("div", { key: "res" }, h(Banner, { win: r.delta > 0, title: (r.winner === 0 ? "YOU WIN" : MJ_NAMES[r.winner].toUpperCase() + " WINS") + "  ·  " + r.fan + " FAN", sub: r.notes.join(" · ") + ". " + (r.delta > 0 ? "You win " + sk(r.delta) : r.delta < 0 ? "You pay " + sk(-r.delta) : "No chips change hands") + "." }), tileWrap(r.tiles.map(function (t, k) { return h(MjTile, { key: k, t: t, small: true }); }), true, { justifyContent: "center", margin: "6px 0 4px" })));
+        else kids.push(h("div", { key: "res" }, h(Banner, { title: "DRAWN HAND", sub: "The wall is empty. No chips change hands." })));
+        kids.push(h("div", { key: "nx", style: { marginTop: 12 } }, act("NEXT HAND", function () { if (cs.chips >= S.A * 8) start(); else setS({ M: null, A: S.A }); }, true, true)));
+      }
+    }
+    return h(Stage, { title: "Mahjong", rule: "FOUR PLAYERS · PUNG ANY DISCARD · CHOW FROM YOUR LEFT · SELF-DRAW ADDS A FAN", casinoName: p.casinoName, onBack: p.onBack, interior: p.interior, art: p.art }, F(kids));
+  }
+
+  /* ---------------- HIGH SUN ---------------- */
+    var HS_GROUPS = {
+    pair: { label: "PAIR", pay: [9, 2], sets: [[1, 2], [3, 4], [5, 6], [7, 8], [9, 10], [11, 12]] },
+    third: { label: "THIRD", pay: [7, 4], sets: [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12]] },
+    half: { label: "HALF", pay: [4, 5], sets: [[1, 2, 3, 4, 5, 6], [7, 8, 9, 10, 11, 12]] },
+    parity: { label: "ODD / EVEN", pay: [4, 5], sets: [[1, 3, 5, 7, 9, 11], [2, 4, 6, 8, 10, 12]], names: ["ODD", "EVEN"] }
+  };
+  var HS_RING = ["WIN", "PLACE", "SHOW"];
+  function hsSetName(type, k) { var g = HS_GROUPS[type]; if (g.names) return g.names[k]; var s = g.sets[k]; return s[0] + "–" + s[s.length - 1]; }
+  function hsWins(b, r) {
+    if (b.type === "ind") return r[b.ring] === b.sel; if (HS_GROUPS[b.type]) return b.set.indexOf(r[b.ring]) >= 0;
+    if (b.type === "exa") return r[0] === b.n[0] && r[1] === b.n[1]; if (b.type === "tri") return r[0] === b.n[0] && r[1] === b.n[1] && r[2] === b.n[2]; if (b.type === "jack") return r[0] === r[1] && r[1] === r[2]; return false;
+  }
+  function hsPay(b) { return b.type === "ind" ? [10, 1] : HS_GROUPS[b.type] ? HS_GROUPS[b.type].pay : b.type === "exa" ? [135, 1] : b.type === "tri" ? [1600, 1] : [135, 1]; }
+  function hsBack(b, r) { if (!hsWins(b, r)) return 0; var p = hsPay(b); return b.stake + Math.floor(b.stake * p[0] / p[1]); }
+
+  function HighSunWheel(p) {
+    var C = 160, rings = [{ r0: 30, r1: 68, f: ["#6a4510", "#8c6118"] }, { r0: 71, r1: 109, f: ["#0f3f3d", "#1b5d59"] }, { r0: 112, r1: 150, f: ["#2e1c42", "#44285f"] }];
+    function pt(r, a) { var t = a * Math.PI / 180; return [C + r * Math.sin(t), C - r * Math.cos(t)]; }
+    function sector(r0, r1, a0, a1) { var A = pt(r1, a0), B = pt(r1, a1), Cc = pt(r0, a1), D = pt(r0, a0); return "M" + A[0] + " " + A[1] + " A" + r1 + " " + r1 + " 0 0 1 " + B[0] + " " + B[1] + " L" + Cc[0] + " " + Cc[1] + " A" + r0 + " " + r0 + " 0 0 0 " + D[0] + " " + D[1] + " Z"; }
+    var kids = [h("defs", { key: "df" }, h("radialGradient", { id: "hsGl", cx: "50%", cy: "50%", r: "50%" }, h("stop", { offset: "70%", stopColor: "rgba(232,184,74,0)" }), h("stop", { offset: "100%", stopColor: "rgba(232,184,74,.55)" }))),
+      h("circle", { key: "halo", cx: C, cy: C, r: 158, fill: "url(#hsGl)" }), h("circle", { key: "bez", cx: C, cy: C, r: 153, fill: "#120c06", stroke: gold, strokeWidth: 2 })];
+    rings.forEach(function (rg, ri) {
+      var secs = [];
+      for (var i = 0; i < 12; i++) { var a0 = i * 30, m = pt((rg.r0 + rg.r1) / 2, a0 + 15); secs.push(h("path", { key: "p" + i, d: sector(rg.r0, rg.r1, a0, a0 + 30), fill: rg.f[i % 2], stroke: "rgba(232,184,74,.6)", strokeWidth: 0.8 })); secs.push(h("text", { key: "t" + i, x: m[0], y: m[1] + 4.5, textAnchor: "middle", fontSize: 13, fill: "#F6EFDD", fontFamily: cin, fontWeight: 700 }, String(i + 1))); }
+      kids.push(h("g", { key: "g" + ri, style: { transform: "rotate(" + p.rot[ri] + "deg)", transformOrigin: "160px 160px", transformBox: "view-box", transition: p.busy ? "transform 3.3s cubic-bezier(.12,.7,.15,1)" : "none" } }, secs));
+    });
+    rings.forEach(function (rg, ri) { kids.push(h("path", { key: "m" + ri, d: "M153 " + (C - rg.r1 - 3) + " L167 " + (C - rg.r1 - 3) + " L160 " + (C - rg.r1 + 11) + " Z", fill: gold, stroke: "#06060F", strokeWidth: 1 })); });
+    kids.push(h("circle", { key: "c", cx: C, cy: C, r: 28, fill: "#120c06", stroke: gold, strokeWidth: 1.6 }));
+    for (var k = 0; k < 12; k++) { var a = pt(21, k * 30), b = pt(26, k * 30); kids.push(h("line", { key: "rk" + k, x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: gold, strokeWidth: 1.2 })); }
+    kids.push(h("circle", { key: "sun", cx: C, cy: C, r: 10, fill: gold })); kids.push(h("circle", { key: "sun2", cx: C, cy: C, r: 5, fill: "#7a5214" }));
+    return h("svg", { viewBox: "0 0 320 320", style: { width: "100%", maxWidth: 330, display: "block", margin: "2px auto" } }, kids);
+  }
+  function HighSunTable(p) {
+    var cs = p.cs, upd = p.upd;
+    var st = R.useState({ slip: [], last: [], type: "ind", ring: 0, pick: null, n: [null, null, null], stake: 20, busy: false, res: null, rot: [0, 0, 0], msg: "Open betting. Build your wagers, then spin.", key: 0 }), S = st[0], setS = st[1];
+    function patch(o) { setS(function (s) { return Object.assign({}, s, o); }); }
+    var type = S.type, isGrp = !!HS_GROUPS[type], step = type === "jack" ? 5 : 20;
+    var total = S.slip.reduce(function (a, b) { return a + b.stake; }, 0);
+    function setType(t) { patch({ type: t, pick: null, n: [null, null, null], stake: t === "jack" ? 5 : 20 }); }
+    function build() {
+      var b = { type: type, stake: S.stake }, key, label;
+      if (type === "ind") { if (S.pick == null) return null; b.ring = S.ring; b.sel = S.pick; key = "i" + S.ring + "." + S.pick; label = HS_RING[S.ring] + " " + S.pick; }
+      else if (isGrp) { if (S.pick == null) return null; b.ring = S.ring; b.set = HS_GROUPS[type].sets[S.pick]; key = type + S.ring + "." + S.pick; label = HS_RING[S.ring] + " " + hsSetName(type, S.pick); }
+      else if (type === "exa") { if (S.n[0] == null || S.n[1] == null) return null; b.n = [S.n[0], S.n[1]]; key = "e" + b.n.join("."); label = "EXACTA " + b.n.join(" / "); }
+      else if (type === "tri") { if (S.n.some(function (x) { return x == null; })) return null; b.n = S.n.slice(); key = "t" + b.n.join("."); label = "TRIFECTA " + b.n.join(" / "); }
+      else { key = "j"; label = "JACKPOT"; }
+      b.key = key; b.label = label; return b;
+    }
+    function add() {
+      var b = build(); if (!b) { patch({ msg: "Make a selection first." }); return; }
+      var existing = S.slip.filter(function (x) { return x.key === b.key; })[0], cur = existing ? existing.stake : 0;
+      if (cur + b.stake > 200) { patch({ msg: "The limit on one selection is 200 chips." }); return; }
+      if (total + b.stake > cs.chips) { patch({ msg: "You do not have enough chips for that wager." }); return; }
+      patch({ slip: existing ? S.slip.map(function (x) { return x.key === b.key ? Object.assign({}, x, { stake: x.stake + b.stake }) : x; }) : S.slip.concat([b]), msg: "Wager added." });
+    }
+    function spin() {
+      if (!S.slip.length || total > cs.chips || S.busy) return;
+      var r = [rnd(12) + 1, rnd(12) + 1, rnd(12) + 1], slip = S.slip.slice(), tot = total;
+      spend(upd, tot, 0);
+      var rot = S.rot.map(function (cur, i) { var off = (r[i] - 1) * 30 + 15; return i === 1 ? Math.floor(cur / 360) * 360 - 1080 - off : Math.ceil(cur / 360) * 360 + 1080 - off; });
+      patch({ busy: true, rot: rot, res: null, msg: "No more bets. The rings are turning." });
+      setTimeout(function () {
+        var back = 0; slip.forEach(function (b) { back += hsBack(b, r); });
+        if (back) upd(function (s) { return Object.assign({}, s, { chips: s.chips + back }); });
+        setS(function (s) { return Object.assign({}, s, { busy: false, key: s.key + 1, res: { r: r, back: back, net: back - tot, wins: slip.filter(function (b) { return hsWins(b, r); }).map(function (b) { return b.label; }) }, last: slip, slip: [], msg: "" }); });
+      }, 3500);
+    }
+    function round(label, on, onClick, key) { return h("div", { key: key, className: "cg-press", onClick: onClick, style: { flex: "0 0 38px", height: 38, borderRadius: "50%", border: "1.5px solid " + (on ? gold : "rgba(232,184,74,.4)"), background: on ? "linear-gradient(180deg,#a87a1c,#5f400c)" : "rgba(10,6,20,.7)", color: cream, fontFamily: cin, fontSize: 12, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", boxShadow: on ? "0 0 10px rgba(232,184,74,.5)" : "none" } }, label); }
+    var numGrid = function (val, onPick, k) { var bs = []; for (var i = 1; i <= 12; i++) (function (i) { bs.push(round(String(i), val === i, function () { onPick(i); }, i)); })(i); return h("div", { key: k, style: { display: "flex", flexWrap: "wrap", justifyContent: "space-between", rowGap: 8, marginBottom: 10 } }, bs); };
+    var types = [["ind", "NUMBER"], ["pair", "PAIR"], ["third", "THIRD"], ["half", "HALF"], ["parity", "ODD/EVEN"], ["exa", "EXACTA"], ["tri", "TRIFECTA"], ["jack", "JACKPOT"]];
+    var typeBtns = []; for (var q = 0; q < types.length; q += 4) typeBtns.push(h("div", { key: q }, row(types.slice(q, q + 4).map(function (t) { return pill(t[1], type === t[0], function () { setType(t[0]); }, t[0]); }), 6)));
+    var builder = [];
+    if (type === "ind" || isGrp) builder.push(h("div", { key: "rg" }, row(HS_RING.map(function (nm, i) { return pill(nm, S.ring === i, function () { patch({ ring: i, pick: null }); }, nm); }), 10)));
+    if (type === "ind") builder.push(numGrid(S.pick, function (v) { patch({ pick: v }); }, "g"));
+    if (isGrp) builder.push(h("div", { key: "gs", style: { display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 } }, HS_GROUPS[type].sets.map(function (s, k) { return h("div", { key: k, style: { flex: "0 0 calc(33.33% - 4px)", display: "flex" } }, pill(hsSetName(type, k), S.pick === k, function () { patch({ pick: k }); })); })));
+    if (type === "exa") { builder.push(lbl("WIN")); builder.push(numGrid(S.n[0], function (v) { patch({ n: [v, S.n[1], null] }); }, "e0")); builder.push(lbl("PLACE")); builder.push(numGrid(S.n[1], function (v) { patch({ n: [S.n[0], v, null] }); }, "e1")); }
+    if (type === "tri") { [0, 1, 2].forEach(function (i) { builder.push(lbl(HS_RING[i])); builder.push(numGrid(S.n[i], function (v) { var n = S.n.slice(); n[i] = v; patch({ n: n }); }, "t" + i)); }); }
+    var pay = type === "ind" ? [10, 1] : isGrp ? HS_GROUPS[type].pay : type === "exa" ? [135, 1] : type === "tri" ? [1600, 1] : [135, 1];
+    var res = S.res;
+    return h(Stage, { title: "High Sun", rule: "THREE RINGS, 1 TO 12 · WIN, PLACE, SHOW · STAKES " + (type === "jack" ? "5 TO 200 IN FIVES" : "20 TO 200 IN TWENTIES"), casinoName: p.casinoName, onBack: p.onBack, interior: p.interior, art: p.art },
+      h(Felt, { fill: "radial-gradient(ellipse at 50% 30%, #3f2a08 0%, #1a1108 62%, #0a0708 100%)", pad: "10px 6px" }, h(HighSunWheel, { rot: S.rot, busy: S.busy })),
+      res ? h(Banner, { key: "r" + S.key, win: res.back > 0, title: "WIN " + res.r[0] + "  ·  PLACE " + res.r[1] + "  ·  SHOW " + res.r[2], sub: (res.r[0] === res.r[1] && res.r[1] === res.r[2] ? "A matching triple. " : "") + (res.wins.length ? "Winning: " + res.wins.join(", ") + ". You win " + sk(res.back) + " (net " + (res.net >= 0 ? "+" : "−") + sk(Math.abs(res.net)) + ")." : "No winning wagers. You lose " + sk(Math.abs(res.net)) + ".") }) : note(S.msg),
+      Money(cs, "ON THE FELT " + sk(total)),
+      !S.busy ? h(Felt, { fill: "linear-gradient(180deg,rgba(26,20,36,.92),rgba(10,8,18,.96))", pad: "12px 10px 8px" }, F(typeBtns), F(builder),
+        h("div", { style: { display: "flex", alignItems: "center", gap: 10, margin: "4px 0 10px" } }, h("div", { className: "cg-press", onClick: S.stake > step ? function () { patch({ stake: Math.max(step, S.stake - step) }); } : null, style: { cursor: "pointer", padding: "6px 14px", border: "1px solid rgba(232,184,74,.5)", borderRadius: 20, fontFamily: cin, color: cream, opacity: S.stake > step ? 1 : 0.35 } }, "−"),
+          h("div", { style: { flex: 1, textAlign: "center", fontFamily: cin, fontSize: 12, letterSpacing: 2 } }, "STAKE " + sk(S.stake) + "  ·  PAYS " + pay[0] + " TO " + pay[1]),
+          h("div", { className: "cg-press", onClick: S.stake + step <= 200 ? function () { patch({ stake: Math.min(200, S.stake + step) }); } : null, style: { cursor: "pointer", padding: "6px 14px", border: "1px solid rgba(232,184,74,.5)", borderRadius: 20, fontFamily: cin, color: cream, opacity: S.stake + step <= 200 ? 1 : 0.35 } }, "+")),
+        act("ADD WAGER", add, true)) : null,
+      S.slip.length ? h("div", { style: { margin: "6px 0 10px" } }, S.slip.map(function (b) { return h("div", { key: b.key, style: { display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 4px", borderBottom: "1px solid rgba(232,184,74,.2)", fontFamily: cin, fontSize: 11, letterSpacing: 1 } }, h("span", null, b.label + "  ·  " + sk(b.stake)), !S.busy && h("span", { onClick: function () { patch({ slip: S.slip.filter(function (x) { return x.key !== b.key; }) }); }, style: { cursor: "pointer", color: gold, padding: "0 4px", fontSize: 10, letterSpacing: 2 } }, "REMOVE")); })) : null,
+      row([act("SPIN" + (total ? "  ·  " + sk(total) : ""), spin, !S.busy && S.slip.length > 0 && total <= cs.chips, true), S.last.length && !S.slip.length ? act("REPEAT LAST", function () { patch({ slip: S.last, res: null }); }, !S.busy) : null].filter(Boolean), 10),
+      h("div", { style: { fontSize: 12, color: "rgba(240,234,224,0.5)", fontFamily: ser, textAlign: "center", lineHeight: 1.5 } }, "Number 10 to 1 · Pair 9 to 2 · Third 7 to 4 · Half and Odd/Even 4 to 5 · Exacta 135 to 1 · Trifecta 1'600 to 1 · Jackpot (all three rings match) 135 to 1. Winning stakes are returned."));
+  }
+
+  return { Blackjack: BlackjackTable, Baccarat: BaccaratTable, Craps: CrapsTable, "Texas Hold'em": HoldemTable, Mahjong: MahjongTable, "High Sun": HighSunTable,
+    _t: { bcPlay: bcPlay, bcPayout: bcPayout, crapsResolve: crapsResolve, pk5: pk5, pkBest: pkBest, cmpS: cmpS, pkStart: pkStart, pkAct: pkAct, pkBot: pkBot, mjIsWin: mjIsWin, mjScore: mjScore, mjNew: mjNew, mjDiscard: mjDiscard, mjBotDiscard: mjBotDiscard, mjAfter: mjAfter, mjWin: mjWin, mjCounts: mjCounts, hsBack: hsBack } };
+};
+</script>
+</head>
 <body>
 <div id="root"></div>
 <script>
@@ -24974,7 +25614,8 @@ Respond with only the world key (e.g. UMBRA). Nothing else.`;
   var WORLD_MAP_BRIGHTNESS = { TENEBRIS: 1 };
   var TOWN_SQUARE_IMAGES = {
     "TERRA": "/_blob/13e8179335f642b69b5960c5c8b9b0b1.jpg",
-    "AXIOM": "/_blob/c8602a54703a0efc3355819ce09a4fee.jpg",
+    // UPDATED (App v130) -- AXIOM temperate map replaced with the updated render (Streak casino, Bank). Tap zones redrawn in AXIOM_CLUSTERS.
+    "AXIOM": "/_blob/region-axiom-temperate-v2.jpg",
     "AEONIS": "/_blob/362b2c9bbd28e8983673f19eba5ecd2f.jpg",
     "TENEBRIS": "/_blob/2838f9c7f6d15f4d2568b0df5c3b7c8a.jpg",
     "UMBRA": "/_blob/872c7201e6e15876a977f8bcb0f47bbf.jpg",
@@ -24984,9 +25625,28 @@ Respond with only the world key (e.g. UMBRA). Nothing else.`;
     // Boutique's sign now reads Ignis & Lux (renamed from La Boutique), and the Anteri Sivaad
     // flagship (Section 13.29B) stands on the western headland. SOLIS has no WORLD_CLUSTERS
     // hotspots yet, so no tap-zone coordinates depended on the old art.
-    "SOLIS": "/_blob/d7d6b68ad0f44e9a1da906f59f60e416.jpg",
+    // UPDATED (App v130) -- SOLIS temperate map replaced with the updated render (Solana Hotel & Casino, Bank).
+    "SOLIS": "/_blob/region-solis-temperate-updated.jpg",
     "VELA": "/_blob/a9c493a42a6d899cc50693bd0c49456d.jpg",
     "MARIS": { outpost: MARIS_OUTPOST_IMAGE, deep: MARIS_DEEP_IMAGE }
+  };
+  // ADDED (App v130) -- REGION TOGGLE (MVP, tester builds). Master 13.8 / regional climate maps: regional travel is not gated by the Sojourner's Pass.
+  // Lets a tester view the other climate maps of the current world. "temperate" is the home region (the updated temperate art, with tap zones).
+  // The other maps are view-only (venue tap zones are drawn on the home art); a later pass redraws tap zones per map. Set to false to hide.
+  var REGION_TOGGLE_ENABLED = true;
+  var REGION_MAPS = {
+    AXIOM: [
+      { id: "temperate", label: "Temperate (home)", img: null },
+      { id: "desert", label: "Desert", img: "/_blob/region-axiom-desert.jpg" },
+      { id: "tropical", label: "Tropical", img: "/_blob/region-axiom-tropical.jpg" },
+      { id: "polar", label: "Polar", img: "/_blob/region-axiom-polar.jpg" }
+    ],
+    SOLIS: [
+      { id: "temperate", label: "Temperate (home)", img: null },
+      { id: "desert", label: "Desert", img: "/_blob/region-solis-desert.jpg" },
+      { id: "tropical", label: "Tropical", img: "/_blob/region-solis-tropical.jpg" },
+      { id: "polar", label: "Polar", img: "/_blob/region-solis-polar.jpg" }
+    ]
   };
   var TOWN_SQUARE_ARCHIVES_NAME = { "TERRA": "The Archive", "UMBRA": "Ossuary", "AURIS": "Scholar's Peak", "SOLIS": "The Gallery", "VELA": "The Cube", "MARIS": "Deep Archive" };
   var WORLD_IMAGES = {
@@ -34554,20 +35214,23 @@ Convert this into a precise, structured clothing/outfit description optimized fo
       }
     }
   };
+  // UPDATED (App v130) -- zones redrawn (fractions of the image) for the updated temperate render (Vertex, Streak casino and Bank visible).
+  // Streak and Bank have no tap zones yet (casino and bank screens not built).
   var AXIOM_CLUSTERS = [
-    { id: "vertex", zone: { x0: 0.02, y0: 0, x1: 0.13, y1: 0.42 }, venues: ["vertex"] },
-    { id: "cache", zone: { x0: 0.35, y0: 0, x1: 0.53, y1: 0.42 }, venues: ["cache"] },
-    { id: "kinescope", zone: { x0: 0.14, y0: 0.13, x1: 0.27, y1: 0.62 }, venues: ["kinescope"] },
-    { id: "chrome", zone: { x0: 0.25, y0: 0.42, x1: 0.42, y1: 0.76 }, venues: ["chrome"] },
-    { id: "node", zone: { x0: 0, y0: 0.52, x1: 0.17, y1: 0.73 }, venues: ["node"] },
+    { id: "cache", zone: { x0: 0.28, y0: 0, x1: 0.43, y1: 0.32 }, venues: ["cache"] },
+    { id: "vertex", zone: { x0: 0.575, y0: 0.04, x1: 0.625, y1: 0.25 }, venues: ["vertex"] },
+    { id: "kinescope", zone: { x0: 0.135, y0: 0.25, x1: 0.275, y1: 0.48 }, venues: ["kinescope"] },
+    { id: "chrome", zone: { x0: 0.215, y0: 0.36, x1: 0.32, y1: 0.66 }, venues: ["chrome"] },
+    { id: "chrome_sign", zone: { x0: 0, y0: 0.355, x1: 0.09, y1: 0.53 }, venues: ["chrome"] },
+    { id: "node", zone: { x0: 0.09, y0: 0.4, x1: 0.16, y1: 0.54 }, venues: ["node"] },
     {
       id: "neonkitchen_clubneon",
-      zone: { x0: 0.4, y0: 0.5, x1: 0.63, y1: 0.69 },
+      zone: { x0: 0.317, y0: 0.45, x1: 0.475, y1: 0.56 },
       venues: ["neonkitchen", "clubneon"],
       zoomImage: AXIOM_ZOOM_KITCHEN_NEON
     },
-    { id: "cloud", zone: { x0: 0.77, y0: 0.23, x1: 1, y1: 0.62 }, venues: ["cloud"] },
-    { id: "grid", zone: { x0: 0.76, y0: 0, x1: 1, y1: 0.23 }, venues: ["grid"] }
+    { id: "cloud", zone: { x0: 0.63, y0: 0.09, x1: 0.905, y1: 0.59 }, venues: ["cloud"] },
+    { id: "grid", zone: { x0: 0.888, y0: 0.16, x1: 0.998, y1: 0.285 }, venues: ["grid"] }
   ];
   var TENEBRIS_INT_GREYMARK = "/_blob/5baa3cd318cec795e4191b605c5b631f.jpg";
   var TENEBRIS_INT_JOUST = "/_blob/fc60bbc06e1ca340a87b871dcb25a7dc.jpg";
@@ -34933,21 +35596,67 @@ Convert this into a precise, structured clothing/outfit description optimized fo
       }
     }
   };
+  // ADDED (App v131) -- Bank and Solana (Hotel & Casino) interiors, one image per climate. Casino games are not built yet; the interior shows the venue and its overview only.
+  var SOLIS_INT_BANK = { temperate: "/_blob/interior-solis-bank-temperate.jpg", tropical: "/_blob/interior-solis-bank-tropical.jpg", desert: "/_blob/interior-solis-bank-desert.jpg", polar: "/_blob/interior-solis-bank-polar.jpg" };
+  var SOLIS_INT_SOLANA = { temperate: "/_blob/interior-solis-casino-temperate.jpg", tropical: "/_blob/interior-solis-casino-tropical.jpg", desert: "/_blob/interior-solis-casino-desert.jpg", polar: "/_blob/interior-solis-casino-polar.jpg" };
+  SOLIS_VENUES.bank = {
+    name: "Bank",
+    interior: SOLIS_INT_BANK.temperate,
+    overview: {
+      whatHappens: "SOLIS's bank \u2014 a grand hall under the Garuda, where the world keeps its accounts.",
+      whatsHoused: "Teller counters, private consultation rooms, and a lounge. Banking services arrive in a later build.",
+      howYouInteract: "Nothing to do here yet \u2014 look around."
+    }
+  };
+  SOLIS_VENUES.solana = {
+    name: "Solana Hotel & Casino",
+    casinoHub: { signature: "High Sun" },
+    interior: SOLIS_INT_SOLANA.temperate,
+    overview: {
+      whatHappens: "SOLIS's casino \u2014 Solana Hotel & Casino. Five house games (Texas Hold'em, Mahjong, Blackjack, Baccarat, Craps) plus its own signature game, High Sun. A hotel joins the building later.",
+      whatsHoused: "The gaming floor, a bar, and the cashier. Chips are bought and kept per casino \u2014 they stay at Solana and can't be redeemed outside the app.",
+      howYouInteract: "Casino play is Gate 3 only. In tester builds, chips are bought from your image-generation sk\xF6l allowance. The games themselves are not playable in this build yet."
+    }
+  };
+  ["tropical", "desert", "polar"].forEach(function (c) {
+    SOLIS_VENUES["bank_" + c] = Object.assign({}, SOLIS_VENUES.bank, { interior: SOLIS_INT_BANK[c] });
+    SOLIS_VENUES["solana_" + c] = Object.assign({}, SOLIS_VENUES.solana, { interior: SOLIS_INT_SOLANA[c] });
+  });
+  // Tap zones for the non-home climate maps (Bank and Solana only; other venues open in the home region).
+  var REGION_CLUSTERS = {
+    SOLIS: {
+      desert: [
+        { id: "bank_desert", zone: { x0: 0.262, y0: 0.37, x1: 0.34, y1: 0.49 }, venues: ["bank_desert"] },
+        { id: "solana_desert", zone: { x0: 0.787, y0: 0.27, x1: 0.96, y1: 0.45 }, venues: ["solana_desert"] }
+      ],
+      tropical: [
+        { id: "bank_tropical", zone: { x0: 0.195, y0: 0.325, x1: 0.31, y1: 0.445 }, venues: ["bank_tropical"] },
+        { id: "solana_tropical", zone: { x0: 0.807, y0: 0.29, x1: 0.977, y1: 0.49 }, venues: ["solana_tropical"] }
+      ],
+      polar: [
+        { id: "bank_polar", zone: { x0: 0.254, y0: 0.45, x1: 0.32, y1: 0.55 }, venues: ["bank_polar"] },
+        { id: "solana_polar", zone: { x0: 0.76, y0: 0.34, x1: 0.965, y1: 0.49 }, venues: ["solana_polar"] }
+      ]
+    }
+  };
+  // UPDATED (App v131) -- SOLIS home-map zones redrawn for the updated temperate render; Bank and Solana added.
   var SOLIS_CLUSTERS = [
-    { id: "piazza", zone: { x0: 0.43, y0: 0.12, x1: 0.52, y1: 0.6 }, venues: ["piazza"] },
-    { id: "anfiteatro", zone: { x0: 0.125, y0: 0.32, x1: 0.3, y1: 0.45 }, venues: ["anfiteatro"], zoomImage: SOLIS_EXT_ANFITEATRO },
-    { id: "arena", zone: { x0: 0.69, y0: 0.2, x1: 0.975, y1: 0.43 }, venues: ["arena"], zoomImage: SOLIS_EXT_ARENA },
-    { id: "gallery", zone: { x0: 0.015, y0: 0.46, x1: 0.305, y1: 0.69 }, venues: ["gallery"], zoomImage: SOLIS_EXT_GALLERY },
-    { id: "mercato", zone: { x0: 0.305, y0: 0.645, x1: 0.455, y1: 0.83 }, venues: ["mercato"] },
-    { id: "ignislux", zone: { x0: 0.525, y0: 0.67, x1: 0.715, y1: 0.88 }, venues: ["ignislux"], zoomImage: SOLIS_EXT_IGNISLUX },
-    { id: "azoka", zone: { x0: 0.575, y0: 0.05, x1: 0.745, y1: 0.2 }, venues: ["azoka"], zoomImage: SOLIS_EXT_AZOKA },
-    { id: "latavola", zone: { x0: 0.79, y0: 0.44, x1: 0.985, y1: 0.64 }, venues: ["latavola"], zoomImage: SOLIS_EXT_LATAVOLA },
-    { id: "thirst", zone: { x0: 0.77, y0: 0.65, x1: 0.965, y1: 0.88 }, venues: ["thirst"] },
+    { id: "piazza", zone: { x0: 0.335, y0: 0.15, x1: 0.385, y1: 0.58 }, venues: ["piazza"] },
+    { id: "anfiteatro", zone: { x0: 0.035, y0: 0.37, x1: 0.14, y1: 0.47 }, venues: ["anfiteatro"], zoomImage: SOLIS_EXT_ANFITEATRO },
+    { id: "arena", zone: { x0: 0.495, y0: 0.21, x1: 0.66, y1: 0.4 }, venues: ["arena"], zoomImage: SOLIS_EXT_ARENA },
+    { id: "gallery", zone: { x0: 0.09, y0: 0.47, x1: 0.285, y1: 0.7 }, venues: ["gallery"], zoomImage: SOLIS_EXT_GALLERY },
+    { id: "bank", zone: { x0: 0.18, y0: 0.35, x1: 0.265, y1: 0.465 }, venues: ["bank"] },
+    { id: "mercato", zone: { x0: 0.245, y0: 0.65, x1: 0.365, y1: 0.82 }, venues: ["mercato"] },
+    { id: "ignislux", zone: { x0: 0.393, y0: 0.68, x1: 0.505, y1: 0.87 }, venues: ["ignislux"], zoomImage: SOLIS_EXT_IGNISLUX },
+    { id: "azoka", zone: { x0: 0.42, y0: 0.09, x1: 0.545, y1: 0.2 }, venues: ["azoka"], zoomImage: SOLIS_EXT_AZOKA },
+    { id: "latavola", zone: { x0: 0.55, y0: 0.42, x1: 0.665, y1: 0.62 }, venues: ["latavola"], zoomImage: SOLIS_EXT_LATAVOLA },
+    { id: "thirst", zone: { x0: 0.54, y0: 0.66, x1: 0.68, y1: 0.83 }, venues: ["thirst"] },
+    { id: "solana", zone: { x0: 0.7, y0: 0.24, x1: 0.88, y1: 0.48 }, venues: ["solana"] },
     // UPDATED (App v102) — tapping Anteri Sivaad opens its exterior with one labeled button
     // per facility (Chris's call: an explicit exception to "the buildings are the buttons"
     // for this building). Residents enter each interior; non-residents see locked buttons
     // that open the "sivaad" overview instead. A Home Studio button slots in here later.
-    { id: "sivaad", label: "Anteri Sivaad", zone: { x0: 0.015, y0: 0.14, x1: 0.145, y1: 0.31 }, venues: ["sivaad_residence", "sivaad_boutique", "sivaad_grotto"], zoomImage: SOLIS_INT_SIVAAD, buttons: true, lockedFallback: "sivaad" }
+    { id: "sivaad", label: "Anteri Sivaad", zone: { x0: 0.07, y0: 0.10, x1: 0.17, y1: 0.30 }, venues: ["sivaad_residence", "sivaad_boutique", "sivaad_grotto"], zoomImage: SOLIS_INT_SIVAAD, buttons: true, lockedFallback: "sivaad" }
   ];
   var AURIS_EXT_TAPESTRY = "/_blob/86dec18718f9d163c4eadf4ecf9bef02.jpg";
   var AURIS_INT_REVERIE = "/_blob/0ff63b887cc8f86eedc49d1f245c0b12.jpg";
@@ -35304,6 +36013,211 @@ Convert this into a precise, structured clothing/outfit description optimized fo
       c.id
     )) });
   }
+  // ADDED (App v132) -- CasinoHub: the casino interior acts as the building's dashboard, the way the flag screen is the language hub.
+  // Interior art as backdrop, a chip/wager strip, and a grid of chamfered game tiles (five house games + the world's signature game).
+  // Games are not built yet: tiles say so. No amounts are invented -- chips and wagered-today start at 0 in sandbox.
+  var CASINO_HOUSE_GAMES = ["Texas Hold'em", "Mahjong", "Blackjack", "Baccarat", "Craps"];
+  // Tile art for each game (Solis set; other worlds' signature games add their own art later).
+  var CASINO_TILE_ART = { "High Sun": "/_blob/casino-game-highsun.jpg", "Texas Hold'em": "/_blob/casino-game-holdem.jpg", "Mahjong": "/_blob/casino-game-mahjong.jpg", "Blackjack": "/_blob/casino-game-blackjack.jpg", "Baccarat": "/_blob/casino-game-baccarat.jpg", "Craps": "/_blob/casino-game-craps.jpg" };
+  // ADDED (App v133) -- casino chips + Blackjack. Chips are per casino, nontransferable, kept in the user's own storage.
+  // Sandbox defaults (flagged, not canon): chips issued without charging the Sköl wallet until the Worker gets a casino endpoint;
+  // daily reset on America/Chicago; Blackjack: 6 decks, 3:2, dealer stands on soft 17, double on any two cards, no split/insurance yet, bets 10-1'000 in tens.
+  function casinoDayKey() { try { return new Date().toLocaleDateString("en-CA", { timeZone: "America/Chicago" }); } catch (e) { return new Date().toISOString().slice(0, 10); } }
+  function useCasinoChips(casinoId) {
+    var R = import_react, key = "telos-casino-chips-" + casinoId;
+    var st = R.useState({ chips: 0, wageredToday: 0, day: "", loaded: false }), s = st[0], setS = st[1];
+    var ref = R.useRef(s);
+    R.useEffect(function () {
+      var dead = false;
+      (async function () {
+        var v = await storageGet(key, null), today = casinoDayKey();
+        var n = v && typeof v.chips === "number" ? { chips: v.chips, wageredToday: v.wageredToday || 0, day: v.day || today } : { chips: 0, wageredToday: 0, day: today };
+        if (n.day !== today) n = { chips: n.chips, wageredToday: 0, day: today };
+        n.loaded = true;
+        if (dead) return;
+        ref.current = n; setS(n);
+      })();
+      return function () { dead = true; };
+    }, [key]);
+    var upd = R.useCallback(function (fn) {
+      var n = fn(ref.current); n = { chips: Math.max(0, Math.round(n.chips)), wageredToday: Math.max(0, Math.round(n.wageredToday)), day: n.day || casinoDayKey(), loaded: true };
+      ref.current = n; setS(n);
+      try { storageSet(key, { chips: n.chips, wageredToday: n.wageredToday, day: n.day }); } catch (e) {}
+    }, [key]);
+    return [s, upd];
+  }
+  var BJ_RANKS = ["", "A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"];
+  var BJ_SUITS = ["♠︎", "♥︎", "♦︎", "♣︎"];
+  function bjNewShoe() {
+    var s = [];
+    for (var d = 0; d < 6; d++) for (var su = 0; su < 4; su++) for (var r = 1; r <= 13; r++) s.push({ r: r, s: su });
+    for (var i = s.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)), t = s[i]; s[i] = s[j]; s[j] = t; }
+    return s;
+  }
+  function bjVal(hand) {
+    var t = 0, a = 0;
+    hand.forEach(function (c) { if (c.r === 1) { a++; t += 11; } else t += Math.min(c.r, 10); });
+    while (t > 21 && a > 0) { t -= 10; a--; }
+    return t;
+  }
+  function BjCard({ c, hidden }) {
+    var J = import_jsx_runtime, red = c && (c.s === 1 || c.s === 2);
+    return (0, J.jsx)(ChamferBox, {
+      size: "sm",
+      borderColor: hidden ? "rgba(232,184,74,0.7)" : "rgba(232,184,74,0.45)",
+      fillColor: hidden ? "linear-gradient(135deg, #3a2a0c, #120c1e)" : "#F0EAE0",
+      style: { width: 52, height: 74, flex: "0 0 auto" },
+      children: hidden ? null : (0, J.jsxs)("div", { style: { height: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", color: red ? "#B3262E" : "#16121C", fontFamily: "Cinzel, serif", lineHeight: 1.1 }, children: [
+        (0, J.jsx)("span", { style: { fontSize: 20, fontWeight: 700 }, children: BJ_RANKS[c.r] }),
+        (0, J.jsx)("span", { style: { fontSize: 20 }, children: BJ_SUITS[c.s] })
+      ] })
+    });
+  }
+  function BlackjackTable({ cs, upd, onBack, casinoName }) {
+    var R = import_react, J = import_jsx_runtime, cin = "Cinzel, serif", gold = "#E8B84A";
+    var shoe = R.useRef(null);
+    var gs = R.useState({ phase: "bet", bet: 0, lastBet: 0, player: [], dealer: [], msg: "Place your bet.", net: null }), g = gs[0], setG = gs[1];
+    function draw() { if (!shoe.current || shoe.current.length < 60) shoe.current = bjNewShoe(); return shoe.current.pop(); }
+    function addBet(n) { setG(function (p) { return p.phase !== "bet" ? p : Object.assign({}, p, { bet: Math.min(p.bet + n, 1000, cs.chips) }); }); }
+    function clearBet() { setG(function (p) { return p.phase !== "bet" ? p : Object.assign({}, p, { bet: 0 }); }); }
+    function settle(player, dealer, bet, natural) {
+      var dd = dealer.slice(), pv = bjVal(player);
+      if (!natural && pv <= 21) { while (bjVal(dd) < 17) dd.push(draw()); }
+      var dv = bjVal(dd), pBJ = natural && pv === 21, dBJ = natural && dv === 21, back = 0, msg;
+      if (pv > 21) { msg = "Bust. The house takes the hand."; }
+      else if (pBJ && dBJ) { back = bet; msg = "Both blackjack. Push."; }
+      else if (pBJ) { back = Math.round(bet * 2.5); msg = "Blackjack. Pays 3 to 2."; }
+      else if (dBJ) { msg = "Dealer has blackjack."; }
+      else if (dv > 21) { back = bet * 2; msg = "Dealer busts. You win."; }
+      else if (pv > dv) { back = bet * 2; msg = "You win, " + pv + " to " + dv + "."; }
+      else if (pv < dv) { msg = "Dealer wins, " + dv + " to " + pv + "."; }
+      else { back = bet; msg = "Push at " + pv + "."; }
+      if (back > 0) upd(function (s) { return Object.assign({}, s, { chips: s.chips + back }); });
+      setG(function (p) { return { phase: "done", bet: bet, lastBet: p.lastBet, player: player, dealer: dd, msg: msg, net: back - bet }; });
+    }
+    function deal() {
+      if (g.phase !== "bet" || g.bet < 10 || g.bet > cs.chips) return;
+      var bet = g.bet;
+      upd(function (s) { return Object.assign({}, s, { chips: s.chips - bet, wageredToday: s.wageredToday + bet }); });
+      var p = [draw(), draw()], d = [draw(), draw()];
+      if (bjVal(p) === 21 || bjVal(d) === 21) { setG({ phase: "player", bet: bet, lastBet: bet, player: p, dealer: d, msg: "", net: null }); settle(p, d, bet, true); return; }
+      setG({ phase: "player", bet: bet, lastBet: bet, player: p, dealer: d, msg: "Your move.", net: null });
+    }
+    function hit() {
+      if (g.phase !== "player") return;
+      var p = g.player.concat([draw()]), v = bjVal(p);
+      if (v > 21 || v === 21) { settle(p, g.dealer, g.bet, false); return; }
+      setG(Object.assign({}, g, { player: p }));
+    }
+    function stand() { if (g.phase === "player") settle(g.player, g.dealer, g.bet, false); }
+    function dbl() {
+      if (g.phase !== "player" || g.player.length !== 2 || cs.chips < g.bet) return;
+      var extra = g.bet;
+      upd(function (s) { return Object.assign({}, s, { chips: s.chips - extra, wageredToday: s.wageredToday + extra }); });
+      settle(g.player.concat([draw()]), g.dealer, g.bet * 2, false);
+    }
+    function again() { setG({ phase: "bet", bet: Math.min(g.lastBet, cs.chips), lastBet: g.lastBet, player: [], dealer: [], msg: "Place your bet.", net: null }); }
+    function btn(label, onClick, enabled, primary) {
+      return (0, J.jsx)(ChamferBox, { size: "sm", borderColor: enabled ? (primary ? gold : "rgba(255,255,255,0.4)") : "rgba(255,255,255,0.12)", fillColor: primary && enabled ? "rgba(120,84,18,0.85)" : "rgba(10,6,20,0.75)", onClick: enabled ? onClick : null, style: { flex: 1, minWidth: 0, cursor: enabled ? "pointer" : "default", opacity: enabled ? 1 : 0.45 }, children: (0, J.jsx)("div", { style: { padding: "12px 6px", textAlign: "center", fontFamily: cin, fontSize: 12, letterSpacing: 2, color: "#F0EAE0" }, children: label }) }, label);
+    }
+    var inPlay = g.phase === "player", done = g.phase === "done", hideHole = inPlay;
+    var dShown = hideHole ? bjVal([g.dealer[0]]) : bjVal(g.dealer);
+    var hand = function (cards, hole) { return (0, J.jsx)("div", { style: { display: "flex", gap: 8, justifyContent: "center", minHeight: 74, flexWrap: "wrap" }, children: cards.map(function (c, i) { return (0, J.jsx)(BjCard, { c: c, hidden: hole && i === 1 }, i); }) }); };
+    var label = function (t, v) { return (0, J.jsxs)("div", { style: { textAlign: "center", fontFamily: cin, fontSize: 10, letterSpacing: 3, color: "rgba(240,234,224,0.6)", margin: "14px 0 8px" }, children: [t, v ? "  " + v : ""] }); };
+    return (0, J.jsxs)("div", { style: { position: "absolute", inset: 0, zIndex: 11, background: "radial-gradient(ellipse at 50% 35%, #12402f 0%, #0a2219 55%, #06060F 100%)", overflow: "hidden" }, children: [
+      (0, J.jsx)("button", { "aria-label": "Back", onClick: onBack, style: { position: "absolute", top: "calc(14px + env(safe-area-inset-top, 0px))", left: 14, zIndex: 6, width: 40, height: 40, borderRadius: "50%", border: "1px solid rgba(255,255,255,0.35)", background: "rgba(0,0,0,0.45)", color: "#fff", fontSize: 18, cursor: "pointer" }, children: "←" }),
+      (0, J.jsxs)("div", { style: { position: "absolute", inset: 0, overflowY: "auto", padding: "calc(66px + env(safe-area-inset-top, 0px)) 18px calc(24px + env(safe-area-inset-bottom, 0px))", color: "#F0EAE0" }, children: [
+        (0, J.jsx)("div", { style: { fontFamily: cin, fontSize: 9, letterSpacing: 3, color: gold, textAlign: "center" }, children: casinoName.toUpperCase() }),
+        (0, J.jsx)("div", { style: { fontFamily: cin, fontSize: 22, textAlign: "center", margin: "4px 0 2px" }, children: "Blackjack" }),
+        (0, J.jsx)("div", { style: { fontFamily: cin, fontSize: 10, letterSpacing: 2, textAlign: "center", color: "rgba(240,234,224,0.55)" }, children: "BLACKJACK PAYS 3 TO 2 · DEALER STANDS ON ALL 17s" }),
+        label("DEALER", g.dealer.length ? String(dShown) : ""),
+        hand(g.dealer, hideHole),
+        (0, J.jsx)("div", { style: { minHeight: 54, display: "flex", alignItems: "center", justifyContent: "center", textAlign: "center", fontFamily: "Cormorant Garamond, Georgia, serif", fontSize: 18, fontStyle: "italic", padding: "10px 0" }, children: g.msg + (done && g.net !== null ? (g.net > 0 ? "  +" + skolNum(g.net) : g.net < 0 ? "  −" + skolNum(-g.net) : "") : "") }),
+        label("YOU", g.player.length ? String(bjVal(g.player)) : ""),
+        hand(g.player, false),
+        (0, J.jsxs)("div", { style: { display: "flex", justifyContent: "space-between", margin: "20px 0 10px", fontFamily: cin, fontSize: 11, letterSpacing: 2 }, children: [(0, J.jsxs)("span", { children: ["CHIPS ", skolNum(cs.chips)] }), (0, J.jsxs)("span", { children: ["BET ", skolNum(g.bet)] })] }),
+        g.phase === "bet" && (0, J.jsxs)("div", { children: [
+          (0, J.jsxs)("div", { style: { display: "flex", gap: 8, marginBottom: 8 }, children: [btn("+10", function () { addBet(10); }, cs.chips > g.bet), btn("+50", function () { addBet(50); }, cs.chips > g.bet), btn("+100", function () { addBet(100); }, cs.chips > g.bet), btn("+500", function () { addBet(500); }, cs.chips > g.bet), btn("CLEAR", clearBet, g.bet > 0)] }),
+          btn("DEAL", deal, g.bet >= 10 && g.bet <= cs.chips, true),
+          cs.chips < 10 && (0, J.jsx)("div", { style: { marginTop: 12, fontSize: 13, fontStyle: "italic", textAlign: "center", color: "rgba(240,234,224,0.75)", fontFamily: "Cormorant Garamond, Georgia, serif" }, children: "You need chips. Visit the cashier on the casino floor." })
+        ] }),
+        inPlay && (0, J.jsxs)("div", { style: { display: "flex", gap: 8 }, children: [btn("HIT", hit, true, true), btn("STAND", stand, true), btn("DOUBLE", dbl, g.player.length === 2 && cs.chips >= g.bet)] }),
+        done && btn("NEXT HAND", again, true, true)
+      ] })
+    ] });
+  }
+  // ADDED (App v133b) -- the other five casino games live in casino-games.js (window.TelosCasinoGames); inlined in the web build.
+  var __cgCache = null;
+  function casinoGamesFor(name) {
+    if (!window.TelosCasinoGames) return null;
+    if (!__cgCache) __cgCache = window.TelosCasinoGames({ R: import_react, ChamferBox: ChamferBox, skolNum: skolNum, skolMark: typeof SKOL_MARK !== "undefined" ? SKOL_MARK : null, store: { get: storageGet, set: storageSet } });
+    return __cgCache[name] || null;
+  }
+  function useCasinoGamesReady() {
+    const st = (0, import_react.useState)(!!window.TelosCasinoGames), r = st[0], setR = st[1];
+    (0, import_react.useEffect)(() => {
+      if (window.TelosCasinoGames) { setR(true); return; }
+      var s = document.createElement("script"); s.src = "casino-games.js"; s.onload = () => setR(true); document.head.appendChild(s);
+    }, []);
+    return r;
+  }
+  function CasinoHub({ venue, onBack }) {
+    const [about, setAbout] = (0, import_react.useState)(false);
+    const [notice, setNotice] = (0, import_react.useState)("");
+    const [game, setGame] = (0, import_react.useState)(null);
+    useCasinoGamesReady();
+    const [cs, upd] = useCasinoChips(String(venue.name || "casino").toLowerCase().replace(/[^a-z0-9]+/g, "-"));
+    const gold = "#E8B84A";
+    const chamfer = "polygon(18px 0,calc(100% - 18px) 0,100% 18px,100% calc(100% - 18px),calc(100% - 18px) 100%,18px 100%,0 calc(100% - 18px),0 18px)";
+    const sm = "polygon(5px 0,calc(100% - 5px) 0,100% 5px,100% calc(100% - 5px),calc(100% - 5px) 100%,5px 100%,0 calc(100% - 5px),0 5px)";
+    const cin = "Cinzel, serif";
+    const sig = venue.casinoHub && venue.casinoHub.signature;
+    const J = import_jsx_runtime;
+    const tile = (name, isSig) => (0, J.jsx)(ChamferBox, {
+      size: "lg",
+      borderColor: isSig ? "rgba(232,184,74,0.75)" : "rgba(232,184,74,0.32)",
+      fillColor: CASINO_TILE_ART[name] ? "linear-gradient(to top, rgba(7,6,15,0.92) 0%, rgba(7,6,15,0.5) 42%, rgba(7,6,15,0) 80%), url(" + CASINO_TILE_ART[name] + ") center / cover no-repeat" : (isSig ? "linear-gradient(135deg, rgba(120,84,18,0.9), rgba(22,14,30,0.94))" : "linear-gradient(135deg, rgba(48,32,12,0.88), rgba(14,10,24,0.94))"),
+      onClick: () => { if (name === "Blackjack" || casinoGamesFor(name)) { setNotice(""); setGame(name); } else setNotice(name + " is not playable in this build yet."); },
+      style: { aspectRatio: "4/3", display: "flex", flexDirection: "column", justifyContent: "flex-end", cursor: "pointer" },
+      children: (0, J.jsxs)("div", { style: { padding: "12px 14px", display: "flex", flexDirection: "column", gap: 3, textAlign: "left", color: "#F0EAE0" }, children: [
+        isSig && (0, J.jsx)("span", { style: { fontFamily: cin, fontSize: 9, letterSpacing: 3, color: gold }, children: "SIGNATURE GAME" }),
+        (0, J.jsx)("span", { style: { fontFamily: cin, fontSize: 15, letterSpacing: 1, lineHeight: 1.15 }, children: name }),
+        (0, J.jsx)("span", { style: { fontFamily: cin, fontSize: 9, letterSpacing: 2, color: "rgba(240,234,224,0.55)" }, children: (name === "Blackjack" || casinoGamesFor(name)) ? "PLAY" : "COMING SOON" })
+      ] })
+    }, name);
+    const stat = (label, value) => (0, J.jsx)(ChamferBox, {
+      size: "sm",
+      borderColor: "rgba(255,255,255,0.18)",
+      fillColor: "rgba(10,6,20,0.7)",
+      style: { flex: 1, minWidth: 0 },
+      children: (0, J.jsxs)("div", { style: { padding: "8px 10px" }, children: [
+        (0, J.jsx)("div", { style: { fontFamily: cin, fontSize: 8, letterSpacing: 2, color: "rgba(240,234,224,0.5)", marginBottom: 4 }, children: label }),
+        (0, J.jsx)("div", { style: { fontFamily: cin, fontSize: 14, color: "#F0EAE0" }, children: value })
+      ] })
+    }, label);
+    if (game && casinoGamesFor(game)) return import_react.createElement(casinoGamesFor(game), { cs, upd, onBack: () => setGame(null), casinoName: venue.name, interior: venue.interior, art: CASINO_TILE_ART[game] });
+    if (game === "Blackjack") return (0, J.jsx)(BlackjackTable, { cs, upd, onBack: () => setGame(null), casinoName: venue.name });
+    return (0, J.jsxs)("div", { style: { position: "absolute", inset: 0, zIndex: 10, background: "#06060F", overflow: "hidden" }, children: [
+      (0, J.jsx)("div", { style: { position: "absolute", inset: 0, backgroundImage: "url(" + venue.interior + ")", backgroundSize: "cover", backgroundPosition: "center", filter: "brightness(0.5)" } }),
+      (0, J.jsx)("div", { style: { position: "absolute", inset: 0, background: "linear-gradient(180deg, rgba(6,6,15,0.55) 0%, rgba(6,6,15,0.35) 30%, rgba(6,6,15,0.9) 100%)" } }),
+      (0, J.jsx)("button", { "aria-label": "Back", onClick: onBack, style: { position: "absolute", top: "calc(14px + env(safe-area-inset-top, 0px))", left: 14, zIndex: 6, width: 40, height: 40, borderRadius: "50%", border: "1px solid rgba(255,255,255,0.35)", background: "rgba(10,6,20,0.55)", color: "#F0EAE0", fontSize: 18, cursor: "pointer" }, children: "←" }),
+      (0, J.jsxs)("div", { style: { position: "absolute", inset: 0, overflowY: "auto", WebkitOverflowScrolling: "touch", padding: "calc(70px + env(safe-area-inset-top, 0px)) 18px calc(28px + env(safe-area-inset-bottom, 0px))" }, children: [
+        (0, J.jsx)("div", { style: { fontFamily: cin, fontSize: 9, letterSpacing: 3, color: gold }, children: "SOLIS · CASINO" }),
+        (0, J.jsx)("div", { style: { fontFamily: cin, fontSize: 24, color: "#F0EAE0", margin: "6px 0 14px", lineHeight: 1.15 }, children: venue.name }),
+        (0, J.jsxs)("div", { style: { display: "flex", gap: 8, marginBottom: 18 }, children: [stat("CHIPS", skolNum(cs.chips)), stat("WAGERED TODAY", skolNum(cs.wageredToday)), stat("SETTLES", "Sun 11:59 PM CT")] }),
+        (0, J.jsxs)("div", { style: { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "14px 12px" }, children: [sig ? tile(sig, true) : null].concat(CASINO_HOUSE_GAMES.map((g) => tile(g, false))) }),
+        (0, J.jsx)("div", { style: { fontFamily: cin, fontSize: 9, letterSpacing: 3, color: gold, margin: "22px 0 8px" }, children: "CASHIER" }),
+        (0, J.jsx)("div", { style: { display: "flex", gap: 8 }, children: [100, 500, 1000].map((n) => (0, J.jsx)(ChamferBox, { size: "sm", borderColor: "rgba(232,184,74,0.55)", fillColor: "rgba(10,6,20,0.75)", onClick: () => { upd((s) => Object.assign({}, s, { chips: s.chips + n })); setNotice(skolNum(n) + " chips added."); }, style: { flex: 1, minWidth: 0, cursor: "pointer" }, children: (0, J.jsx)("div", { style: { padding: "11px 4px", textAlign: "center", fontFamily: cin, fontSize: 12, letterSpacing: 1, color: "#F0EAE0" }, children: "+" + skolNum(n) }) }, n)) }),
+        notice && (0, J.jsx)("div", { style: { marginTop: 16, fontSize: 13, color: "rgba(240,234,224,0.85)", fontStyle: "italic", fontFamily: "Cormorant Garamond, Georgia, serif" }, children: notice }),
+        (0, J.jsx)("div", { style: { marginTop: 16, fontSize: 11, lineHeight: 1.5, color: "rgba(240,234,224,0.5)", fontFamily: "Cormorant Garamond, Georgia, serif" }, children: "Sandbox: chips stay at this casino and cannot be moved to another. For now the cashier issues sandbox chips without charging your sk\xF6l; the wallet link comes with the server update." }),
+        (0, J.jsx)(ChamferBox, { size: "sm", borderColor: "rgba(255,255,255,0.25)", fillColor: "rgba(10,6,20,0.7)", onClick: () => setAbout(!about), style: { display: "inline-block", marginTop: 14, cursor: "pointer" }, children: (0, J.jsx)("div", { style: { padding: "9px 16px", color: "#F0EAE0", fontFamily: cin, fontSize: 10, letterSpacing: 2 }, children: about ? "HIDE DETAILS" : "ABOUT THE CASINO" }) }),
+        about && (0, J.jsx)("div", { style: { marginTop: 14 }, children: [["WHAT HAPPENS", venue.overview.whatHappens], ["WHAT'S HOUSED", venue.overview.whatsHoused], ["HOW YOU INTERACT", venue.overview.howYouInteract]].map(([l, t]) => (0, J.jsxs)("div", { style: { marginBottom: 14 }, children: [
+          (0, J.jsx)("div", { style: { fontFamily: cin, fontSize: 10, letterSpacing: 2, color: "rgba(200,190,170,0.55)", marginBottom: 6 }, children: l }),
+          (0, J.jsx)("div", { style: { fontSize: 14, lineHeight: 1.55, color: "rgba(230,222,205,0.9)", fontFamily: "Cormorant Garamond, Georgia, serif" }, children: t })
+        ] }, l)) })
+      ] })
+    ] });
+  }
   function VenueModals({ world, step, setStep, onEnter, avatarSpecies }) {
     const [sivaadMember, setSivaadMember] = (0, import_react.useState)(false);
     (0, import_react.useEffect)(() => {
@@ -35420,6 +36334,9 @@ Convert this into a precise, structured clothing/outfit description optimized fo
           )
         }
       );
+    }
+    if (step?.stage === "interior" && venue && venue.casinoHub) {
+      return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CasinoHub, { venue, onBack: () => setStep(null) });
     }
     if (step?.stage === "interior" && venue) {
       const ownCluster = clusters.find((c) => c.venues.includes(step.venueId));
@@ -35636,7 +36553,14 @@ Convert this into a precise, structured clothing/outfit description optimized fo
     const archivesName = TOWN_SQUARE_ARCHIVES_NAME[world] || "The Archives";
     const [devEntranceOverride, setDevEntranceOverride] = (0, import_react.useState)(null);
     const marisEntrance = devEntranceOverride || getMarisEntrance(avatarSpecies);
-    const bgImage = world === "MARIS" ? TOWN_SQUARE_IMAGES.MARIS[marisEntrance] : TOWN_SQUARE_IMAGES[world];
+    const [regionId, setRegionId] = (0, import_react.useState)("temperate");
+    (0, import_react.useEffect)(() => {
+      setRegionId("temperate");
+    }, [world]);
+    const regionList = REGION_TOGGLE_ENABLED ? REGION_MAPS[world] || null : null;
+    const activeRegion = regionList ? regionList.find((r) => r.id === regionId) : null;
+    const regionView = !!(activeRegion && activeRegion.img);
+    const bgImage = regionView ? activeRegion.img : world === "MARIS" ? TOWN_SQUARE_IMAGES.MARIS[marisEntrance] : TOWN_SQUARE_IMAGES[world];
     const panRef = (0, import_react.useRef)(null);
     const centerPan = () => {
       if (panRef.current) {
@@ -35651,7 +36575,8 @@ Convert this into a precise, structured clothing/outfit description optimized fo
     return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { height: "var(--app-h, 100dvh)", position: "relative", overflow: "hidden", background: "#06060F" }, children: [
       bgImage && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { ref: panRef, style: { position: "absolute", inset: 0, overflowX: "auto", overflowY: "hidden", WebkitOverflowScrolling: "touch" }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { position: "relative", height: "100%", display: "inline-block" }, children: [
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("img", { src: bgImage, alt: world, onLoad: centerPan, style: { height: "100%", width: "auto", maxWidth: "none", filter: `brightness(${WORLD_MAP_BRIGHTNESS[world] || 0.72})`, display: "block" } }),
-        WORLD_CLUSTERS[world] && !terraStep && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(VenueMapHotspots, { world, entrance: world === "MARIS" ? marisEntrance : null, onTapCluster: (cluster) => {
+        regionView && !terraStep && REGION_CLUSTERS[world] && REGION_CLUSTERS[world][regionId] && REGION_CLUSTERS[world][regionId].map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { onClick: () => setTerraStep({ stage: "interior", venueId: c.venues[0] }), style: { position: "absolute", left: `${c.zone.x0 * 100}%`, top: `${c.zone.y0 * 100}%`, width: `${(c.zone.x1 - c.zone.x0) * 100}%`, height: `${(c.zone.y1 - c.zone.y0) * 100}%`, cursor: "pointer", zIndex: 2 } }, c.id)),
+        WORLD_CLUSTERS[world] && !terraStep && !regionView && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(VenueMapHotspots, { world, entrance: world === "MARIS" ? marisEntrance : null, onTapCluster: (cluster) => {
           if (cluster.zoomImage) setTerraStep({ stage: "zoom", clusterId: cluster.id });
           else if (cluster.directGame) { lgLaunchFromVenue(cluster.venues[0]).then((ok) => { if (!ok) setTerraStep({ stage: "interior", venueId: cluster.venues[0] }); }); }
           else setTerraStep({ stage: "interior", venueId: cluster.venues[0] });
@@ -35665,6 +36590,39 @@ Convert this into a precise, structured clothing/outfit description optimized fo
           /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { fontSize: 9, letterSpacing: 1.5, color: "rgba(255,255,255,0.4)", fontStyle: "italic", marginTop: 6, display: "flex", alignItems: "center", gap: 4 }, children: [
             /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "\u2194" }),
             /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "swipe to explore" })
+          ] }),
+          regionList && regionList.length > 1 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 8, maxWidth: 240 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { position: "relative", display: "inline-block" }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+                "select",
+                {
+                  value: regionId,
+                  "aria-label": "Region",
+                  onChange: (ev) => {
+                    setTerraStep(null);
+                    setRegionId(ev.target.value);
+                  },
+                  style: {
+                    appearance: "none",
+                    WebkitAppearance: "none",
+                    padding: "4px 24px 4px 10px",
+                    borderRadius: 10,
+                    border: `1px solid ${worldColor}88`,
+                    background: "rgba(10,6,20,0.6)",
+                    color: "#EEE8DD",
+                    fontSize: 9,
+                    letterSpacing: 1,
+                    fontFamily: "Cinzel, serif",
+                    textTransform: "uppercase",
+                    cursor: "pointer",
+                    outline: "none"
+                  },
+                  children: regionList.map((r) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: r.id, children: r.label }, r.id))
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { position: "absolute", right: 9, top: "50%", transform: "translateY(-50%)", fontSize: 8, color: "rgba(255,255,255,0.6)", pointerEvents: "none" }, children: "\u25BE" })
+            ] }),
+            regionView && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { fontSize: 9, color: "rgba(255,255,255,0.4)", fontStyle: "italic", marginTop: 5, lineHeight: 1.4 }, children: (REGION_CLUSTERS[world] && REGION_CLUSTERS[world][regionId]) ? "Exploring the map. Tap the Bank or Solana to look inside. Other venues open in your home region." : "Exploring the map. Venues open in your home region." })
           ] }),
           world === "MARIS" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { display: "flex", gap: 4, marginTop: 8 }, children: ["outpost", "deep"].map((e) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
             "button",
