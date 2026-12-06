@@ -1,0 +1,22 @@
+/* Shared casino typography: exact High Sun Cormorant Garamond files. */
+@font-face{font-family:CasinoSerif;src:url('assets/cormorant-1.ttf') format('truetype');font-style:normal;font-weight:400;font-display:swap}
+@font-face{font-family:CasinoSerif;src:url('assets/cormorant-2.ttf') format('truetype');font-style:normal;font-weight:500 900;font-display:swap}
+@font-face{font-family:CasinoSerif;src:url('assets/cormorant-0.ttf') format('truetype');font-style:italic;font-weight:400 900;font-display:swap}
+:root{--casino-font:CasinoSerif,Georgia,serif}
+html body,body *,body *::before,body *::after{font-family:var(--casino-font)!important}
+body{font-weight:400}button,input,select,textarea{font-weight:400}
+/* Solis sandstone: retain the original drag-to-felt geometry and wheel. */
+:root{--felt:#b4a28b}
+.table-surface{background:radial-gradient(ellipse at 50% 8%,#c1b19a,#b4a28b 42%,#a08d75);box-shadow:0 0 0 2px #b08a47,0 0 0 8px #17120e,0 0 0 10px #785b32,inset 0 0 40px #78553035}
+.table-engraving{color:#493322}
+.felt{color:#38291e;background:radial-gradient(ellipse at 25% 0%,#c1b19a,#b4a28b 60%,#a08d75);border-color:#977349;box-shadow:inset 0 0 0 5px #8f7b64,inset 0 0 0 6px #80603b66,0 8px 25px #0003}
+.felt button,.felt-heading span:first-child,.felt-heading span:last-child,.felt-instruction,.combo-row>span,.combo-landing small,.jackpot-space small,.jackpot-space .sun{color:#493322}
+.wager-types button{background:#bdae97;border-color:#977349}
+.wager-types .active{background:linear-gradient(#72521e,#473313);color:#fff0cf;border-color:#72521e}
+.ringtabs .active{color:#493322;border-color:#72521e;background:#9a6e3220}
+.felt-space{color:#38291e;border-color:#97734966}
+.felt-space.result-hit{box-shadow:inset 0 0 0 2px #72521e}
+.felt-space:hover:not(:disabled),.felt-space.drag-over,.combo-numbers .selected{background:#9a6e3233;color:#38291e}
+.number-grid,.group-grid,.combo-numbers,.combo-landing,.jackpot-space{border-color:#977349}
+
+.compact-game-heading{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:0 0 8px}.compact-game-heading h1{font-size:28px;font-weight:400;line-height:1.1;margin:0;letter-spacing:1px}.compact-game-heading>span{font-size:13px;letter-spacing:1px;color:var(--muted)}.table-description{padding:4px 0 15px;font-size:13px;letter-spacing:1px}.table-engraving{color:#33271f}@media(max-width:600px){main{padding-top:14px}.compact-game-heading h1{font-size:25px}.compact-game-heading>span{font-size:12px}.table-description{padding:3px 0 13px;font-size:12px;letter-spacing:.8px}}

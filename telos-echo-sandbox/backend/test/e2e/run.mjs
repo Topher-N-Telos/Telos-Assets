@@ -114,6 +114,20 @@ test('app art and fonts are served behind the same login, with correct types and
   assert.equal((await fetch(A + '/_blob/missing.jpg', { headers: { 'x-dev-email': ALICE } })).status, 404);
 });
 
+test('casino tables are served behind the login, framable by the app only, with correct types; traversal and unknown types are refused', async () => {
+  const pg = await fetch(A + '/casino/rooms/blackjack.html', { headers: { 'x-dev-email': ALICE } });
+  assert.equal(pg.status, 200); assert.match(pg.headers.get('content-type'), /text\/html/);
+  assert.equal(pg.headers.get('x-frame-options'), 'SAMEORIGIN'); assert.match(pg.headers.get('content-security-policy'), /frame-ancestors 'self'/);
+  const js = await fetch(A + '/casino/rooms/app.mjs', { headers: { 'x-dev-email': ALICE } });
+  assert.equal(js.status, 200); assert.match(js.headers.get('content-type'), /javascript/);
+  const card = await fetch(A + '/casino/rooms/assets/solis-dark/H12.webp', { headers: { 'x-dev-email': ALICE } });
+  assert.equal(card.status, 200); assert.equal(card.headers.get('content-type'), 'image/webp');
+  assert.equal((await fetch(A + '/casino/rooms/blackjack.html', { headers: { 'x-dev-email': EVE } })).status, 403);
+  assert.equal((await fetch(A + '/casino/../telos.html', { headers: { 'x-dev-email': ALICE } })).status, 404);
+  assert.equal((await fetch(A + '/casino/rooms/missing.html', { headers: { 'x-dev-email': ALICE } })).status, 404);
+  assert.equal((await fetch(A + '/casino/rooms/blackjack.html', { method: 'POST', headers: { 'x-dev-email': ALICE } })).status, 405);
+});
+
 test('free allotment: avatar and telo each get 1 generation + 1 redo, third is FREE_ALLOTMENT_USED; counts are per kind', async () => {
   const me0 = (await alice('GET', '/api/me')).json;
   assert.equal(me0.avatar.remaining, 2); assert.equal(me0.telo.remaining, 2);

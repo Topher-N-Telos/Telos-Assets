@@ -36146,21 +36146,41 @@ Convert this into a precise, structured clothing/outfit description optimized fo
       ] })
     ] });
   }
-  // ADDED (App v133b) -- the other five casino games live in casino-games.js (window.TelosCasinoGames); inlined in the web build.
-  var __cgCache = null;
-  function casinoGamesFor(name) {
-    if (!window.TelosCasinoGames) return null;
-    if (!__cgCache) __cgCache = window.TelosCasinoGames({ R: import_react, ChamferBox: ChamferBox, skolNum: skolNum, skolMark: typeof SKOL_MARK !== "undefined" ? SKOL_MARK : null, store: { get: storageGet, set: storageSet } });
-    return __cgCache[name] || null;
-  }
-  function useCasinoGamesReady() {
-    const st = (0, import_react.useState)(!!window.TelosCasinoGames), r = st[0], setR = st[1];
+  // UPDATED (App v142) -- casino tables are the standalone game packages (public/casino/**), shown full-screen in a same-origin frame.
+  // They keep their own artwork, chips and table talk; "exit" messages from the frame close the table. They use their own practice chips for now
+  // (the hub's chip balance and the Sköl daily cap are not connected to them yet).
+  var CASINO_PAGES = {
+    "Blackjack": "rooms/blackjack.html", "Baccarat": "rooms/baccarat.html", "Craps": "rooms/craps.html",
+    "Texas Hold'em": "rooms/texas-holdem.html", "Mahjong": "rooms/mahjong.html", "Jice": "rooms/jice.html",
+    "High Sun": "high-sun/index.html", "King's Hand": "kings-hand/index.html", "Queen's Hand": "queens-hand/index.html", "Sabotage": "sabotage/index.html"
+  };
+  var __cgCache = {};
+  function CasinoFrame(props) {
+    const src = props.src, onBack = props.onBack, title = props.title;
     (0, import_react.useEffect)(() => {
-      if (window.TelosCasinoGames) { setR(true); return; }
-      var s = document.createElement("script"); s.src = "casino-games.js"; s.onload = () => setR(true); document.head.appendChild(s);
-    }, []);
-    return r;
+      const h = (e) => { if (e.origin === location.origin && e.data && e.data.telosCasino === "exit") onBack(); };
+      window.addEventListener("message", h);
+      return () => window.removeEventListener("message", h);
+    }, [onBack]);
+    const J = import_jsx_runtime;
+    return (0, J.jsxs)("div", { style: { position: "absolute", inset: 0, zIndex: 10, background: "#06060F", display: "flex", flexDirection: "column" }, children: [
+      (0, J.jsxs)("div", { style: { flex: "0 0 auto", display: "flex", alignItems: "center", gap: 12, padding: "calc(8px + env(safe-area-inset-top, 0px)) 14px 8px", background: "#06060F", borderBottom: "1px solid rgba(232,184,74,0.25)" }, children: [
+        (0, J.jsx)("button", { "aria-label": "Leave the table", onClick: onBack, style: { background: "transparent", border: "1px solid rgba(255,255,255,0.35)", borderRadius: 18, color: "#F0EAE0", fontFamily: "Cinzel, serif", fontSize: 10, letterSpacing: 2, padding: "7px 14px", cursor: "pointer" }, children: "‹ CASINO" }),
+        (0, J.jsx)("span", { style: { fontFamily: "Cinzel, serif", fontSize: 10, letterSpacing: 3, color: "#E8B84A" }, children: String(title || "").toUpperCase() })
+      ] }),
+      (0, J.jsx)("iframe", { title: title || "Casino table", src: src, style: { flex: "1 1 auto", width: "100%", border: 0, background: "#06060F" }, allow: "" })
+    ] });
   }
+  function casinoGamesFor(name) {
+    const page = CASINO_PAGES[name];
+    if (!page) return null;
+    if (!__cgCache[name]) __cgCache[name] = function (p) {
+      const world = /axiom|streak/i.test(String(p.casinoName || "")) ? "axiom" : "solis";
+      return CasinoFrame({ src: "/casino/" + page + "?world=" + world, onBack: p.onBack, title: name });
+    };
+    return __cgCache[name];
+  }
+  function useCasinoGamesReady() { return true; }
   function CasinoHub({ venue, onBack }) {
     const [about, setAbout] = (0, import_react.useState)(false);
     const [notice, setNotice] = (0, import_react.useState)("");
