@@ -1,0 +1,7 @@
+/* Shared casino typography: exact High Sun Cormorant Garamond files. */
+@font-face{font-family:CasinoSerif;src:url('assets/cormorant-1.ttf') format('truetype');font-style:normal;font-weight:400;font-display:swap}
+@font-face{font-family:CasinoSerif;src:url('assets/cormorant-2.ttf') format('truetype');font-style:normal;font-weight:500 900;font-display:swap}
+@font-face{font-family:CasinoSerif;src:url('assets/cormorant-0.ttf') format('truetype');font-style:italic;font-weight:400 900;font-display:swap}
+:root{--casino-font:CasinoSerif,Georgia,serif}
+html body,body *,body *::before,body *::after{font-family:var(--casino-font)!important}
+body{font-weight:400}button,input,select,textarea{font-weight:400}

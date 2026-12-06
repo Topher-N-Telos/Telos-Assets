@@ -1,0 +1,22 @@
+/* Shared casino typography: exact High Sun Cormorant Garamond files. */
+@font-face{font-family:CasinoSerif;src:url('assets/cormorant-1.ttf') format('truetype');font-style:normal;font-weight:400;font-display:swap}
+@font-face{font-family:CasinoSerif;src:url('assets/cormorant-2.ttf') format('truetype');font-style:normal;font-weight:500 900;font-display:swap}
+@font-face{font-family:CasinoSerif;src:url('assets/cormorant-0.ttf') format('truetype');font-style:italic;font-weight:400 900;font-display:swap}
+:root{--casino-font:CasinoSerif,Georgia,serif}
+html body,body *,body *::before,body *::after{font-family:var(--casino-font)!important}
+body{font-weight:400}button,input,select,textarea{font-weight:400}
+/* Solis sandstone cloth; world palette is scoped so Axiom retains its materials. */
+body[data-world="solis"]{--felt:#b4a28b;--felt2:#a08d75}
+body[data-world="solis"] .felt{color:#38291e;background:radial-gradient(ellipse at 40% 20%,#c1b19a,transparent 70%),linear-gradient(120deg,#b4a28b,#a08d75);box-shadow:0 0 0 5px #302219,0 0 0 8px #8f6945,0 0 0 10px #ba936250,0 22px 28px #0007,inset 0 0 65px #78553025}
+body[data-world="solis"] .felt:before{border-color:#80603b70}
+body[data-world="solis"] .hand-label,body[data-world="solis"] .hand-label strong,body[data-world="solis"] .bet-space,body[data-world="solis"] .bet-space small,body[data-world="solis"] .claim-line,body[data-world="solis"] .point,body[data-world="solis"] .slot-label,body[data-world="solis"] .poker-pot,body[data-world="solis"] .mj-opponents,body[data-world="solis"] .dice-wrap small{color:#493322}
+body[data-world="solis"] .felt-sign{color:#66472c}
+body[data-world="solis"] .bet-space{border-color:#80603b;background:#d5c7b22b}
+body[data-world="solis"] .bet-space:hover:not(:disabled),body[data-world="solis"] .bet-space.dragover{background:#b98a4940;border-color:#5c3d23}
+body[data-world="solis"] .card-slot{border-color:#80603b80}
+body[data-world="solis"] .dealer-mark{border-color:#80603b35}
+body[data-world="solis"] .dealer-mark:before{color:#80603b30}
+body[data-world="solis"] .reel{background:linear-gradient(#c8ae86,#f3e5ca,#c8ae86);border-color:#80603b;box-shadow:inset 0 0 22px #73512b20;color:#493322}
+
+/* Each direct game page is a single dedicated table. */
+body[data-game] #games,body[data-game] #highsun{display:none!important}body[data-game="jice"] .worlds{display:none!important}

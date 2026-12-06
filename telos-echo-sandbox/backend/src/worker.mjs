@@ -20,6 +20,15 @@ const APP_CSP = [
   "font-src 'self' https://fonts.gstatic.com data:", "img-src 'self' data: blob:", "media-src 'self' data: blob:", "connect-src 'self'",
   "frame-src blob: data: 'self'", "worker-src blob:", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'"
 ].join('; ');
+const CASINO_PATH = /^\/casino\/(?:[A-Za-z0-9_-]+\/){0,3}[A-Za-z0-9][A-Za-z0-9_.-]*\.(html|js|mjs|css|webp|png|ttf|txt|md)$/;
+const CASINO_TYPES = {
+  html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8',
+  webp: 'image/webp', png: 'image/png', ttf: 'font/ttf', txt: 'text/plain; charset=utf-8', md: 'text/markdown; charset=utf-8'
+};
+const CASINO_CSP = [
+  "default-src 'none'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "font-src 'self' data:", "img-src 'self' data: blob:",
+  "media-src 'self' data: blob:", "connect-src 'self'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'self'"
+].join('; ');
 const withSec = (res, extra = {}) => {
   const h = new Headers(res.headers);
   for (const [k, v] of Object.entries({ ...SEC, ...extra })) h.set(k, v);
@@ -43,6 +52,20 @@ export default {
       const asset = await env.ASSETS.fetch(new Request(new URL('/telos.html', request.url)));
       if (!asset.ok) return err(404, 'APP_NOT_DEPLOYED');
       return withSec(new Response(asset.body, { headers: { 'content-type': 'text/html; charset=utf-8' } }), { 'content-security-policy': APP_CSP, 'cache-control': 'private, no-cache' });
+    }
+    // Casino tables (public/casino/**): standalone game pages shown inside the app in a same-origin frame. Same login gate, strict path pattern.
+    if (url.pathname.startsWith('/casino/')) {
+      if (request.method !== 'GET') return err(405, 'METHOD_NOT_ALLOWED');
+      if (!CASINO_PATH.test(url.pathname) || url.pathname.includes('..')) return err(404, 'NOT_FOUND');
+      const asset = await env.ASSETS.fetch(new Request(url, { method: 'GET' }));
+      if (!asset.ok) return err(404, 'NOT_FOUND');
+      const ext = url.pathname.slice(url.pathname.lastIndexOf('.') + 1);
+      const isPage = ext === 'html';
+      return withSec(new Response(asset.body, { headers: { 'content-type': CASINO_TYPES[ext] } }), {
+        'x-frame-options': 'SAMEORIGIN',
+        'cache-control': ['html', 'js', 'mjs', 'css'].includes(ext) ? 'private, no-cache' : 'private, max-age=86400',
+        ...(isPage ? { 'content-security-policy': CASINO_CSP } : {})
+      });
     }
     // App art and fonts (public/_blob/<32-hex>.jpg|png, public/_fonts/*.woff2): same login gate, strict path pattern, long cache (names never change).
     if (/^\/(_blob\/(cards\/)?[A-Za-z0-9][A-Za-z0-9_.-]{0,100}\.(jpg|png|webp)|_fonts\/[a-z0-9-]+\.woff2)$/.test(url.pathname) && !url.pathname.includes('..')) {

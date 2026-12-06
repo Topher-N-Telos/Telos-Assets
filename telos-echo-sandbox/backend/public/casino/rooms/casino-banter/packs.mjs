@@ -1,0 +1,85 @@
+// Starter phrase packs. Region and register are explicit; these do not select a user's Telō language profile.
+const make=(text,meaning,tone,usage,literal=meaning)=>({text,meaning,tone,usage,literal});
+export const languages={en:{name:'English',locale:'en-US',region:'Informal English'},es:{name:'Español · España',locale:'es-ES',region:'Spain · informal'},fr:{name:'Français · France',locale:'fr-FR',region:'France · informal'},de:{name:'Deutsch',locale:'de-DE',region:'Informal German'},pt:{name:'Português · Brasil',locale:'pt-BR',region:'Brazil · informal'},ja:{name:'日本語 · casual',locale:'ja-JP',region:'Casual Japanese'}};
+export const packs={
+en:{
+start:make('Here goes nothing.','Said as something uncertain begins.','Playful anticipation','Casual; often said before attempting something.'),
+wager:make('Don’t get cocky.','Don’t become overconfident.','Friendly teasing','For friends who enjoy being teased; can sound rude to a stranger.'),
+user_win:make('Look at you!','An amused way to acknowledge someone doing well.','Warm admiration','Tone matters: here it is a compliment.'),
+user_loss:make('Well, that went sideways.','That turned out differently from what was hoped.','Wry','An informal reaction to a setback, not a criticism of the player.'),
+draw:make('We’ll call it even.','Neither side has the advantage in this result.','Good-humored','A reaction to a tied result; not a claim about the whole session.'),
+bot_win:make('I’ll try to be humble. No promises.','A joking boast after a win.','Cheeky','Only use with someone who welcomes playful boasting.'),
+bot_loss:make('I’ll see myself out.','I have embarrassed myself, so I’m joking about leaving.','Self-deprecating','Usually figurative; nobody actually needs to leave.'),
+sabotage:make('Oh, that’s low.','That was a sneaky move.','Mock outrage','Playful here because sabotage is permitted by the game.'),
+fold:make('Keeping your cards close, I see.','You are choosing to reveal very little.','Light teasing','A figurative expression, not a judgment about the decision.'),
+exchange:make('Keeping me guessing.','You are making your intentions hard to read.','Playful curiosity','Does not imply the speaker knows any hidden cards.'),
+challenge:make('Calling my bluff?','Are you challenging what I’m claiming?','Playful challenge','Can also be used outside games when someone tests a claim.')},
+es:{
+start:make('A ver qué pasa.','Let’s see what happens.','Casual anticipation','Natural in everyday conversation; no formal address.'),
+wager:make('No te confíes.','Don’t get overconfident.','Friendly caution','Informal singular tú; use with someone you know.'),
+user_win:make('¡Te salió redondo!','That worked out perfectly for you!','Impressed','An informal compliment about how something turned out.','It came out round for you.'),
+user_loss:make('Menuda faena.','What a nuisance / that’s unfortunate.','Sympathetic','Common informal usage in Spain; the tone here is sympathetic.'),
+draw:make('Ni para ti ni para mí.','Neither yours nor mine.','Playful acceptance','Fits a tied result; it does not describe the full chip ledger.'),
+bot_win:make('No es por presumir, pero…','Not to brag, but…','Cheeky','A joking introduction to a boast between friends.'),
+bot_loss:make('Mejor me callo.','I’d better keep quiet.','Self-deprecating','The speaker is poking fun at their own result.'),
+sabotage:make('Eso ha sido un golpe bajo.','That was a low blow.','Mock outrage','Use playfully for the permitted sabotage move.','That has been a low blow.'),
+fold:make('Te guardas tus cartas.','You’re keeping your cards to yourself.','Light teasing','Can suggest keeping your intentions private.'),
+exchange:make('A ver con qué sales.','Let’s see what you come up with.','Playful curiosity','Informal; no claim to know concealed cards.'),
+challenge:make('¿Me estás echando un farol?','Are you bluffing me?','Playful challenge','Farol is used for a bluff in Spain; context makes it friendly.')},
+fr:{
+start:make('On va voir ça.','We’ll see about that.','Playful anticipation','Familiar conversation; tone can make it sound challenging.'),
+wager:make('Prends pas la grosse tête.','Don’t let it go to your head.','Teasing','Very informal: spoken French commonly drops ne. For friends.','Don’t get a big head.'),
+user_win:make('Bien joué !','Well played!','Warm approval','Useful in games and everyday situations.'),
+user_loss:make('Ça, c’était pas prévu.','Well, that wasn’t part of the plan.','Wry','Informal spoken French; ne is omitted.'),
+draw:make('Match nul.','It’s a draw.','Good-humored','A tied result; not a statement about cumulative winnings.'),
+bot_win:make('Je dis ça, je dis rien.','Just saying.','Cheeky','An ironic aside; can sound smug if you do not know the person.','I’m saying that, I’m saying nothing.'),
+bot_loss:make('Ça calme.','That brings you down to earth.','Self-deprecating','A colloquial reaction to being humbled.','That calms things down.'),
+sabotage:make('C’est un coup bas !','That’s a low blow!','Mock outrage','Playful when reacting to a legal sabotage move.'),
+fold:make('Tu caches bien ton jeu.','You keep your intentions well hidden.','Light teasing','Informal tu; also used figuratively outside games.','You hide your game well.'),
+exchange:make('Tu me laisses dans le doute.','You’re keeping me guessing.','Playful curiosity','No claim about the contents of a private hand.'),
+challenge:make('Tu bluffes ?','Are you bluffing?','Playful challenge','Informal tu, suited to familiar company.')},
+de:{
+start:make('Na dann, los geht’s.','All right then, here we go.','Casual anticipation','An everyday way to get started.'),
+wager:make('Freu dich nicht zu früh.','Don’t celebrate too soon.','Teasing','Informal du; use with friends who welcome teasing.'),
+user_win:make('Nicht schlecht!','Not bad!','Impressed','Often genuine praise, depending on tone.'),
+user_loss:make('Tja, so kann’s gehen.','Well, that’s how things can turn out.','Wry','Can sound dismissive; use lightly with familiar company.'),
+draw:make('Unentschieden.','It’s a draw.','Matter-of-fact','Describes this tied result only.'),
+bot_win:make('Tja, wer sagt’s denn?','Well, there you go!','Playfully pleased','A colloquial expression of satisfaction.','Well, who says it?'),
+bot_loss:make('Da war ich wohl zu sicher.','I guess I was too confident there.','Self-deprecating','Wohl softens this into an admission rather than certainty.'),
+sabotage:make('Das war unter der Gürtellinie.','That was below the belt.','Mock outrage','Use playfully for an allowed game action.','That was below the belt line.'),
+fold:make('Du lässt dir nicht in die Karten schauen.','You don’t let people see what you’re planning.','Light teasing','An everyday idiom about keeping intentions private.','You don’t let anyone look into your cards.'),
+exchange:make('Du machst es spannend.','You’re keeping things interesting.','Playful curiosity','No knowledge of concealed cards is implied.'),
+challenge:make('Bluffst du etwa?','Are you bluffing, by any chance?','Playful challenge','Etwa adds surprise or suspicion, not a factual accusation.')},
+pt:{
+start:make('Bora ver no que dá.','Let’s see how this turns out.','Casual anticipation','Brazilian colloquial bora; familiar conversation.'),
+wager:make('Não canta vitória antes da hora.','Don’t celebrate before it’s over.','Teasing','Colloquial Brazilian speech; use with friends.','Don’t sing victory ahead of time.'),
+user_win:make('Mandou bem!','Nicely done!','Warm approval','A very common informal Brazilian compliment.'),
+user_loss:make('Essa não deu certo.','That one didn’t work out.','Wry','A mild reaction to this result, not to the player.'),
+draw:make('Deu empate.','It ended in a draw.','Good-humored','Describes this result only.'),
+bot_win:make('Até que eu mando bem.','Turns out I’m not bad at this.','Cheeky','An informal, modest-sounding boast.'),
+bot_loss:make('Melhor ficar na minha.','I’d better keep quiet.','Self-deprecating','Ficar na minha can mean keeping to yourself or not getting involved.'),
+sabotage:make('Aí foi golpe baixo!','Now that was a low blow!','Mock outrage','Friendly here because sabotage is allowed.'),
+fold:make('Tá escondendo o jogo, hein?','You’re keeping your plans hidden, huh?','Light teasing','Colloquial tá for está; use with familiar company.'),
+exchange:make('Tá fazendo mistério.','You’re being mysterious.','Playful curiosity','Informal Brazilian speech; not a claim about private cards.'),
+challenge:make('Tá blefando?','Are you bluffing?','Playful challenge','Informal Brazilian speech; playful rather than accusatory.')},
+ja:{
+start:make('どうなるかな。','I wonder how this will turn out.','Casual anticipation','Casual Japanese; かな expresses wondering.'),
+wager:make('調子に乗らないでね。','Don’t get carried away, okay?','Teasing','For familiar company; ね softens the ending but does not make it formal.'),
+user_win:make('やるじゃん。','Hey, not bad!','Impressed','Very casual; use with friends, not as formal praise.'),
+user_loss:make('そう来たか。','So that’s how it’s going to be.','Wry surprise','A casual reaction to an unexpected turn of events.'),
+draw:make('引き分けだね。','It’s a draw, then.','Good-humored','Casual; describes the result, not the whole session.'),
+bot_win:make('ちょっと自慢してもいい？','Can I brag a little?','Cheeky','Casual question for familiar company.'),
+bot_loss:make('言葉が出ない。','I’m speechless.','Self-deprecating','A figurative reaction to the speaker’s own result.','Words won’t come out.'),
+sabotage:make('それはずるいよ。','That’s sneaky!','Mock outrage','Only playful here because the move is legal; otherwise it can sound accusatory.'),
+fold:make('手の内を見せないね。','You’re not showing what you’re planning.','Light teasing','手の内 can mean someone’s plans or methods, not just a hand of cards.'),
+exchange:make('気になるな。','Now I’m curious.','Playful curiosity','A casual expression of interest; no concealed information is implied.'),
+challenge:make('はったりじゃない？','Isn’t that a bluff?','Playful challenge','Casual; use in an established playful relationship.')}
+};
+// Alternate familiar registers for the most common table moments.
+export const styles={
+es:{dry:{wager:make('Queda dicho.','Duly noted.','Dry','A concise, slightly theatrical acknowledgment.'),user_win:make('No está mal.','Not bad.','Understated approval','Tone turns an ordinary phrase into dry praise.'),user_loss:make('Pues nada.','Well, there we are.','Wry resignation','Common in Spain; can sound dismissive without friendly context.')},warm:{wager:make('A ver qué pasa.','Let’s see what happens.','Gentle','Informal and neutral.'),user_win:make('¡Bien hecho!','Well done!','Warm','An everyday compliment.'),user_loss:make('No pasa nada.','It’s okay.','Reassuring','A casual reassurance; it does not dismiss the player’s feelings.')},competitive:{wager:make('Ahora se verá.','Now we’ll see.','Playful challenge','A friendly challenge to let the result speak.'),user_win:make('Hay que reconocerlo.','Credit where it’s due.','Respectful rivalry','An acknowledgment of the result.'),user_loss:make('Así ha salido.','That’s how it turned out.','Matter-of-fact','A reaction to the result, without criticism.')}},
+fr:{dry:{wager:make('C’est noté.','Duly noted.','Dry','An ordinary acknowledgment delivered with understated humor.'),user_win:make('Je m’incline.','I concede.','Dry admiration','Can be used playfully to acknowledge someone’s success.','I bow.'),user_loss:make('Voilà qui est fait.','Well, that’s done.','Wry','A restrained reaction to a concluded event.')},warm:{wager:make('On verra bien.','We’ll see how it goes.','Gentle','A familiar way to accept uncertainty.'),user_win:make('Bravo, bien joué !','Bravo, well played!','Warm','Friendly praise.'),user_loss:make('Pas de souci.','No worries.','Reassuring','Informal reassurance; not an instruction to keep playing.')},competitive:{wager:make('On va voir ça.','We’ll see about that.','Playful challenge','Friendly rivalry, depending on tone.'),user_win:make('Bien joué, je reconnais.','Well played, I’ll give you that.','Respectful rivalry','Informal spoken French.'),user_loss:make('Le verdict est tombé.','The verdict is in.','Matter-of-fact','A dramatic way to describe a result.')}},
+de:{dry:{wager:make('Ist notiert.','Duly noted.','Dry','A clipped, understated acknowledgment.'),user_win:make('Kann man gelten lassen.','I’ll allow it.','Dry approval','Colloquial understatement, intended as friendly praise.'),user_loss:make('Das wäre geklärt.','Well, that settles that.','Wry','An understated response to a result.')},warm:{wager:make('Mal sehen, was passiert.','Let’s see what happens.','Gentle','A casual acceptance of uncertainty.'),user_win:make('Gut gemacht!','Well done!','Warm','An everyday compliment.'),user_loss:make('Kein Drama.','No drama.','Gentle','A light reassurance among friends; avoid if someone is upset.')},competitive:{wager:make('Jetzt wird’s interessant.','Now it gets interesting.','Playful rivalry','A comment on the situation, not a promise of success.'),user_win:make('Das muss man anerkennen.','Credit where it’s due.','Respectful rivalry','Acknowledges the outcome.'),user_loss:make('Das Ergebnis steht.','The result is final.','Matter-of-fact','A reaction to this settled round.')}},
+pt:{dry:{wager:make('Tá anotado.','Duly noted.','Dry','Informal Brazilian tá for está.'),user_win:make('Nada mal.','Not bad.','Dry approval','Understated praise.'),user_loss:make('Pois é.','Well, there you go.','Wry','Common Brazilian expression; meaning depends strongly on tone.')},warm:{wager:make('Vamos ver no que dá.','Let’s see how it turns out.','Gentle','A natural way to accept uncertainty.'),user_win:make('Boa!','Nice one!','Warm','Very common informal praise in Brazil.'),user_loss:make('Tudo bem.','It’s okay.','Reassuring','Reassurance, not pressure to play on.')},competitive:{wager:make('Agora vamos ver.','Now we’ll see.','Playful rivalry','A friendly challenge.'),user_win:make('Essa eu reconheço.','I’ll give you that one.','Respectful rivalry','An informal acknowledgment.'),user_loss:make('O resultado tá aí.','There’s the result.','Matter-of-fact','Informal Brazilian speech.')}},
+ja:{dry:{wager:make('なるほどね。','I see.','Dry','A short, casual acknowledgment; tone carries the humor.'),user_win:make('悪くないね。','Not bad.','Understated approval','Casual, for familiar company.'),user_loss:make('そういうことか。','So that’s how it is.','Wry','A casual reaction to a revealed result.')},warm:{wager:make('どうなるかな。','I wonder how this will turn out.','Gentle','Casual expression of shared curiosity.'),user_win:make('いいね！','Nice!','Warm','Casual praise.'),user_loss:make('大丈夫だよ。','It’s okay.','Reassuring','Casual reassurance to someone you know.')},competitive:{wager:make('さて、どうなるか。','Well then, let’s see.','Playful rivalry','A casual, slightly dramatic comment.'),user_win:make('それは認めるよ。','I’ll give you that.','Respectful rivalry','Casual acknowledgment of the result.'),user_loss:make('結果が出たね。','There’s the result.','Matter-of-fact','Casual; describes the completed event.')}}
+};
