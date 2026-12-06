@@ -35216,6 +35216,32 @@ Convert this into a precise, structured clothing/outfit description optimized fo
   };
   // UPDATED (App v130) -- zones redrawn (fractions of the image) for the updated temperate render (Vertex, Streak casino and Bank visible).
   // Streak and Bank have no tap zones yet (casino and bank screens not built).
+  // ADDED (App v142) -- STREAK casino and Bank interiors, one image per climate (same pattern as SOLIS Solana/Bank). House games are the standalone packages; Jice is AXIOM's signature game.
+  var AXIOM_INT_BANK = { temperate: "/_blob/interior-axiom-bank-temperate.jpg", tropical: "/_blob/interior-axiom-bank-tropical.jpg", desert: "/_blob/interior-axiom-bank-desert.jpg", polar: "/_blob/interior-axiom-bank-polar.jpg" };
+  var AXIOM_INT_STREAK = { temperate: "/_blob/interior-axiom-casino-temperate.jpg", tropical: "/_blob/interior-axiom-casino-tropical.jpg", desert: "/_blob/interior-axiom-casino-desert.jpg", polar: "/_blob/interior-axiom-casino-polar.jpg" };
+  AXIOM_VENUES.bank = {
+    name: "Bank",
+    interior: AXIOM_INT_BANK.temperate,
+    overview: {
+      whatHappens: "AXIOM's bank — a glass-and-marble hall above the neon city, where the world keeps its accounts.",
+      whatsHoused: "Teller counters, private consultation rooms, and a lounge. Banking services arrive in a later build.",
+      howYouInteract: "Nothing to do here yet — look around."
+    }
+  };
+  AXIOM_VENUES.streak = {
+    name: "STREAK Casino",
+    casinoHub: { signature: "Jice" },
+    interior: AXIOM_INT_STREAK.temperate,
+    overview: {
+      whatHappens: "AXIOM's casino — STREAK. Five house games (Texas Hold'em, Mahjong, Blackjack, Baccarat, Craps) plus its own signature game, Jice.",
+      whatsHoused: "The gaming floor, a bar, and the cashier. Chips are bought and kept per casino — they stay at STREAK and can't be redeemed outside the app.",
+      howYouInteract: "Casino play is Gate 3 only. In tester builds the tables use practice chips. Your wallet and the daily Sk\xF6l cap are not connected yet."
+    }
+  };
+  ["tropical", "desert", "polar"].forEach(function (c) {
+    AXIOM_VENUES["bank_" + c] = Object.assign({}, AXIOM_VENUES.bank, { interior: AXIOM_INT_BANK[c] });
+    AXIOM_VENUES["streak_" + c] = Object.assign({}, AXIOM_VENUES.streak, { interior: AXIOM_INT_STREAK[c] });
+  });
   var AXIOM_CLUSTERS = [
     { id: "cache", zone: { x0: 0.28, y0: 0, x1: 0.43, y1: 0.32 }, venues: ["cache"] },
     { id: "vertex", zone: { x0: 0.575, y0: 0.04, x1: 0.625, y1: 0.25 }, venues: ["vertex"] },
@@ -35230,7 +35256,9 @@ Convert this into a precise, structured clothing/outfit description optimized fo
       zoomImage: AXIOM_ZOOM_KITCHEN_NEON
     },
     { id: "cloud", zone: { x0: 0.63, y0: 0.09, x1: 0.905, y1: 0.59 }, venues: ["cloud"] },
-    { id: "grid", zone: { x0: 0.888, y0: 0.16, x1: 0.998, y1: 0.285 }, venues: ["grid"] }
+    { id: "grid", zone: { x0: 0.888, y0: 0.16, x1: 0.998, y1: 0.285 }, venues: ["grid"] },
+    { id: "streak", zone: { x0: 0.70, y0: 0.53, x1: 0.998, y1: 0.745 }, venues: ["streak"] },
+    { id: "bank", zone: { x0: 0.86, y0: 0.75, x1: 0.998, y1: 0.96 }, venues: ["bank"] }
   ];
   var TENEBRIS_INT_GREYMARK = "/_blob/5baa3cd318cec795e4191b605c5b631f.jpg";
   var TENEBRIS_INT_JOUST = "/_blob/fc60bbc06e1ca340a87b871dcb25a7dc.jpg";
@@ -35624,6 +35652,20 @@ Convert this into a precise, structured clothing/outfit description optimized fo
   });
   // Tap zones for the non-home climate maps (Bank and Solana only; other venues open in the home region).
   var REGION_CLUSTERS = {
+    AXIOM: {
+      desert: [
+        { id: "bank_desert", zone: { x0: 0.02, y0: 0.62, x1: 0.10, y1: 0.78 }, venues: ["bank_desert"] },
+        { id: "streak_desert", zone: { x0: 0.26, y0: 0.19, x1: 0.35, y1: 0.31 }, venues: ["streak_desert"] }
+      ],
+      tropical: [
+        { id: "bank_tropical", zone: { x0: 0.48, y0: 0.33, x1: 0.58, y1: 0.45 }, venues: ["bank_tropical"] },
+        { id: "streak_tropical", zone: { x0: 0.61, y0: 0.47, x1: 0.77, y1: 0.69 }, venues: ["streak_tropical"] }
+      ],
+      polar: [
+        { id: "bank_polar", zone: { x0: 0.853, y0: 0.506, x1: 0.93, y1: 0.595 }, venues: ["bank_polar"] },
+        { id: "streak_polar", zone: { x0: 0.763, y0: 0.588, x1: 0.926, y1: 0.722 }, venues: ["streak_polar"] }
+      ]
+    },
     SOLIS: {
       desert: [
         { id: "bank_desert", zone: { x0: 0.262, y0: 0.37, x1: 0.34, y1: 0.49 }, venues: ["bank_desert"] },
