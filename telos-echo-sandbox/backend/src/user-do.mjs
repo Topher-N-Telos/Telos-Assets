@@ -7,6 +7,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { createSceneImageService } from '../../src/scene-image-service.mjs';
 import { createOpenAIImageAdapter } from '../../src/openai-image-api.mjs';
+import { createRunwareImageAdapter } from '../../src/runware-image-api.mjs';
 import { ApiError, parseConfig, costFromUsage, dayKey, containsMinorSignal, sniffImage, firstNumber, normalizeOnboarding, KINDS, isKind, baseKind } from './common.mjs';
 import { screenUpload, screenOutput } from './safety.mjs';
 import { PREBUILT, PREBUILT_VERSION, refPlan, prebuiltScene, normalizePrebuilt } from './prebuilt-canon.mjs';
@@ -716,13 +717,24 @@ export class UserState extends DurableObject {
       },
       logger: { error: (d) => self.logFailure(jobId, d) },
       openaiImage: async (args) => {
-        const render = createOpenAIImageAdapter({
-          apiKey: self.env.OPENAI_API_KEY || (self.devMock ? 'mock-key' : undefined), model: cfg.model, allowLowModeration: self.env.ECHO_LOW_MODERATION !== 'false',
-          ...(self.devMock ? { apiRoot: self.env.OPENAI_API_BASE } : {})
-        });
+        // Provider routing. OpenAI is the default and the fallback. Runware (same GPT-Image 2.6 Sunburst model) is used only when
+        // IMAGE_PROVIDER=runware AND its key is set; masked edits always stay on OpenAI because the mask semantics differ.
+        const useRunware = self.env.IMAGE_PROVIDER === 'runware' && !!self.env.RUNWARE_API_KEY && !args.mask;
+        const allowLow = self.env.ECHO_LOW_MODERATION !== 'false';
+        const render = useRunware
+          ? createRunwareImageAdapter({
+              apiKey: self.env.RUNWARE_API_KEY, allowLowModeration: allowLow,
+              ...(self.env.RUNWARE_MODEL ? { model: self.env.RUNWARE_MODEL } : {}),
+              ...(self.devMock && self.env.RUNWARE_API_BASE ? { apiRoot: self.env.RUNWARE_API_BASE } : {})
+            })
+          : createOpenAIImageAdapter({
+              apiKey: self.env.OPENAI_API_KEY || (self.devMock ? 'mock-key' : undefined), model: cfg.model, allowLowModeration: allowLow,
+              ...(self.devMock ? { apiRoot: self.env.OPENAI_API_BASE } : {})
+            });
         usedProvider = true;
         const result = await render({ ...args, quality: cfg.quality, size: args.size || cfg.size, moderationMode: p.moderationMode });
-        let usd = costFromUsage(result.usage, cfg.rates); const estimated = usd === null;
+        // Runware returns the exact USD price per call; OpenAI returns token usage that we price from configured rates.
+        let usd = Number.isFinite(result.costUsd) ? result.costUsd : costFromUsage(result.usage, cfg.rates); const estimated = usd === null;
         if (estimated) usd = cfg.estUsdPerCall;
         self.run('INSERT INTO usage(id,job_id,ts,model,usd,estimated,raw) VALUES(?,?,?,?,?,?,?)', rid(), jobId, Date.now(), result.model, usd, estimated ? 1 : 0, JSON.stringify(result.usage ?? null));
         return result;

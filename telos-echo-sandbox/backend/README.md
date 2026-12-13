@@ -19,3 +19,14 @@ Uses the same caps, idempotency, per-user DO isolation and refund-on-failure as 
 Canon: `src/prebuilt-canon.mjs` (locked looks + which reference files per form). Reference images: full-size masters in `refs/`, deployable copies in `public/_refs/` (rebuild with `python3 tools/make-refs.py`).
 `public/_refs` is never served to clients; the Worker copies the files into the caller's own Durable Object on first use (once per `PREBUILT_VERSION`; bump it when a reference or look changes).
 The server does NOT know relationship level, so the app must only request Æon's `human` form at LV51+ (Master 4.x Reveal Architecture).
+
+## Image provider (OpenAI default, Runware optional)
+
+Image calls go through one seam in `src/user-do.mjs` (`openaiImage`). By default every call uses OpenAI, exactly as before.
+To route calls through Runware (same GPT-Image 2.6 Sunburst model, hosted by Runware):
+
+- Secret: `RUNWARE_API_KEY` (`wrangler secret put RUNWARE_API_KEY`). Never put it in `wrangler.toml` or the client.
+- Setting: `IMAGE_PROVIDER = "runware"`. Unset or any other value means OpenAI. Optional `RUNWARE_MODEL` (default `openai:gpt-image@2.6-sunburst`).
+- Both providers stay configured: calls that carry an edit mask always go to OpenAI (Runware's mask semantics differ), so `OPENAI_API_KEY` is still required.
+- Moderation (`auto` / `low`) follows the same server-side rules on both providers. Runware also reports the real per-call USD cost, which the ledger uses instead of an estimate.
+- Adapter: `../src/runware-image-api.mjs`. Tests: `test/unit/runware.test.mjs` (mocked; no network, no spend).
