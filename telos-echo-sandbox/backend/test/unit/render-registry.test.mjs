@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { INVENTORY } from '../../src/render-inventory.mjs';
 import {
   ROLES, ACTIVATIONS, RUNWARE_DEFAULT_MODEL_ID, OPENAI_DEFAULT_MODEL_ID, allEntries, getEntry, statusOf, baseStatus, isActive,
-  isExcludedFamily, isExcludedId, candidatesFor, activeModelFor, registrySummary, roleCode
+  isExcludedFamily, isExcludedId, candidatesFor, activeModelFor, registrySummary, roleCode, envAllows
 } from '../../src/render-registry.mjs';
 import { RUNWARE_DEFAULT_MODEL } from '../../../src/runware-image-api.mjs';
 
@@ -20,11 +20,15 @@ test('inventory: 418 unique v0.6 rows, plus two hand-authored entries (OpenAI di
   assert.equal(Object.values(s.counts).reduce((a, b) => a + b, 0), 420);
 });
 
-test('active set: exactly the two existing baseline models, nothing else', () => {
-  assert.deepEqual(registrySummary().activeIds.sort(), [`openai/${OPENAI_DEFAULT_MODEL_ID}`, `runware/${RUNWARE_DEFAULT_MODEL_ID}`].sort());
+const JUGGERNAUT = 'runware/rundiffusion:200@100';
+test('active set: the two existing baseline models plus the ONE specialist under live qualification (regional_edit only, planned-only, env-gated), nothing else', () => {
+  assert.deepEqual(registrySummary().activeIds.sort(), [`openai/${OPENAI_DEFAULT_MODEL_ID}`, `runware/${RUNWARE_DEFAULT_MODEL_ID}`, JUGGERNAUT].sort());
+  assert.deepEqual(ACTIVATIONS[JUGGERNAUT].qualifiedFor, ['regional_edit']);
+  assert.equal(ACTIVATIONS[JUGGERNAUT].plannedOnly, true);
+  assert.equal(ACTIVATIONS[JUGGERNAUT].envAllowlist, 'RENDER_STAGING_MODELS');
   assert.deepEqual(Object.keys(ACTIVATIONS).sort(), registrySummary().activeIds.sort());
   assert.ok(Object.isFrozen(ACTIVATIONS));
-  for (const e of allEntries()) if (e.source !== 'baseline') assert.notEqual(statusOf(e), 'active', e.id);
+  for (const e of allEntries()) if (e.source !== 'baseline' && e.id !== JUGGERNAUT) assert.notEqual(statusOf(e), 'active', e.id);
 });
 
 test('baseline ids equal the constants the existing adapters and config actually use', () => {
@@ -71,13 +75,19 @@ test('Gemini stays a research candidate: no activation, no request profile, so i
 });
 
 test('no inventory model has a request profile; activation needs one, so inventory alone can never activate a model', () => {
-  for (const e of allEntries()) if (e.source !== 'baseline') assert.equal(e.profile, null, e.id);
-  for (const e of allEntries()) assert.equal(!!ACTIVATIONS[e.id], e.source === 'baseline');
+  for (const e of allEntries()) if (!['baseline', 'qualification'].includes(e.source)) assert.equal(e.profile, null, e.id);
+  for (const e of allEntries()) assert.equal(!!ACTIVATIONS[e.id], ['baseline', 'qualification'].includes(e.source));
+  assert.deepEqual(allEntries().filter((e) => e.source === 'qualification').map((e) => e.id), [JUGGERNAUT]);
 });
 
 test('activation is not influenced by environment, requests or inventory flags (no env access in the registry)', () => {
   const code = src('../../src/render-registry.mjs').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-  assert.doesNotMatch(code, /process\.env|\benv\b|fetch\(|Request/);
+  assert.doesNotMatch(code, /process\.env|fetch\(|Request/);
+  // the only environment read is the explicit allowlist check, over a parameter passed in, and it can only NARROW where an activation runs
+  assert.equal([...code.matchAll(/\benv\b/g)].length <= 8, true);
+  assert.equal(envAllows({}, getEntry(JUGGERNAUT)), false);
+  assert.equal(envAllows({ RENDER_STAGING_MODELS: JUGGERNAUT }, getEntry(JUGGERNAUT)), true);
+  assert.equal(envAllows({ RENDER_STAGING_MODELS: JUGGERNAUT }, getEntry('runware/alibaba:qwen-image-edit@2511')), false);   // the list cannot activate anything else
 });
 
 test('role selection: regional edit is a specialist role, ranked by evidence then published cost, excluded models absent', () => {
@@ -87,8 +97,9 @@ test('role selection: regional edit is a specialist role, ranked by evidence the
   for (let i = 1; i < all.length; i++) assert.ok(strength[all[i - 1].code] >= strength[all[i].code]);
   assert.ok(all.every((c) => c.entry.caps.mask.supported !== false));
   const act = candidatesFor('regional_edit', { activeOnly: true });
-  assert.deepEqual(act.map((c) => c.entry.id), [`openai/${OPENAI_DEFAULT_MODEL_ID}`]);
-  assert.equal(activeModelFor('runware', 'regional_edit'), null);     // the Runware adapter refuses masks
+  assert.deepEqual(act.map((c) => c.entry.id).sort(), [`openai/${OPENAI_DEFAULT_MODEL_ID}`, JUGGERNAUT].sort());
+  assert.equal(activeModelFor('runware', 'regional_edit'), null);     // not allowed here: no RENDER_STAGING_MODELS
+  assert.equal(activeModelFor('runware', 'regional_edit', { RENDER_STAGING_MODELS: JUGGERNAUT }).id, JUGGERNAUT);
   assert.equal(activeModelFor('openai', 'lora_inference'), null);     // no LoRA route exists
   assert.equal(activeModelFor('runware', 'scene').id, `runware/${RUNWARE_DEFAULT_MODEL_ID}`);
   assert.throws(() => candidatesFor('nonsense'), /UNKNOWN_ROLE/);
@@ -100,7 +111,7 @@ test('role codes match the register for sampled models (v0.6 role matrix)', () =
   assert.equal(q.caps.mask.supported, false);   // instruction edit only, no native mask
   const j = getEntry('runware/rundiffusion:200@100');
   assert.equal(roleCode(j, 'regional_edit'), 'D'); assert.equal(roleCode(j, 'lora_inference'), 'D');
-  assert.equal(j.caps.mask.verified, false);    // mask convention is unverified, so masks cannot be used yet
+  assert.deepEqual({ ...j.caps.mask }, { supported: true, convention: 'white-edit', verified: true });   // documented semantics (white = edit) implemented and mock-tested; the live run is the qualification
 });
 
 test('baseline capabilities describe the code that exists: OpenAI direct has a verified mask, Runware baseline has none', () => {

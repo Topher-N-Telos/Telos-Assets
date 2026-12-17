@@ -112,7 +112,7 @@ export async function runRenderJob(db, jobId, deps) {
     const args = { ...built, referenceImages: [...(handoff ? [{ bytes: handoff.bytes, mime: handoff.mime, label: handoff.label }] : []), ...(built.referenceImages ?? [])] };
 
     // 3. independent authorization at execution time
-    try { authorizeStage(deps.env, { stage, pathway, hasMask: !!args.mask, devMock: deps.ctx?.devMock === true, adultAuthorized: deps.ctx?.adultAuthorized === true, ...(deps.ctx?.screeningActive !== undefined ? { screeningActive: deps.ctx.screeningActive } : {}) }); }
+    try { authorizeStage(deps.env, { stage, pathway, hasMask: !!args.mask, ...(args.mask?.convention ? { maskConvention: args.mask.convention } : {}), devMock: deps.ctx?.devMock === true, adultAuthorized: deps.ctx?.adultAuthorized === true, ...(deps.ctx?.screeningActive !== undefined ? { screeningActive: deps.ctx.screeningActive } : {}) }); }
     catch (e) { if (e instanceof ImagePathError) return failStage(db, deps, jobId, stage, 'blocked', e.code, now()); throw e; }
 
     // 4. a non-durable stage that was in flight when the process died is never re-sent
@@ -151,7 +151,17 @@ export async function runRenderJob(db, jobId, deps) {
     const usd = stage.provider === 'runware' ? (Number.isFinite(result.costUsd) ? result.costUsd : null) : (deps.openaiCost(result).estimated ? null : deps.openaiCost(result).usd);
     bookOnce(db, { jobId, idx: stage.index, stage, taskUUID: result.taskUUID ?? null, model: result.model, costKind, costUsd: usd, estimateUsd: deps.estimateUsd, now: now() });
     setStage(db, jobId, stage.index, { cost_kind: costKind, cost_usd: usd }, now());
-    const bytes = new Uint8Array(result.bytes);
+    let bytes = new Uint8Array(result.bytes);
+    if (args.mask?.convention === 'white-edit') {
+      // Regional edit: the provider's output is never delivered as returned. It is composited back onto the original so everything outside the
+      // mask is the original's own pixels, and the drift is measured. No preservation hook = nothing is delivered (fail closed).
+      if (!deps.preserve) return failStage(db, deps, jobId, stage, 'failed', 'FIDELITY_CHECK_REQUIRED', now());
+      const source = args.referenceImages?.[0];
+      const pr = source ? await deps.preserve({ stage, edited: bytes, source, mask: args.mask, watch: args.watch ?? {} }) : { ok: false, code: 'FIDELITY_SOURCE_MISSING' };
+      if (deps.onFidelity) { try { deps.onFidelity({ jobId, stage: stage.index, ok: pr.ok === true, code: pr.code ?? null, report: pr.report ?? null }); } catch { /* reporting only */ } }
+      if (!pr.ok) return failStage(db, deps, jobId, stage, 'failed', pr.code ?? 'FIDELITY_CHECK_FAILED', now());
+      bytes = new Uint8Array(pr.bytes);
+    }
     const verdict = await deps.screen({ bytes, stage });
     if (!verdict?.approved) {
       if (stage.provider === 'runware') { setDisposition(db, taskKey, 'screening_rejected'); recordEvent(db, { jobId, taskUUID: result.taskUUID ?? null, pathway, provider: 'runware', model: result.model, decision: 'screening_rejected', providerCode: null, fingerprint: fp, costKind, costUsd: usd }); }

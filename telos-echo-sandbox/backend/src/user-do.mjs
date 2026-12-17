@@ -15,6 +15,8 @@ import { sha256Hex } from './moderation-register.mjs';
 import { EXEC_SCHEMA, isPlannedJob, planAndStart, runRenderJob, startRenderJob, getRenderJob, listStages } from './render-exec.mjs';
 import { planRender, RenderPlanError } from './render-plan.mjs';
 import { getEntry } from './render-registry.mjs';
+import { QUAL_ASSETS, isQualAsset } from './qual-assets.mjs';
+import { preserveOutsideMask } from './fidelity.mjs';
 import { SCHEMA as MODERATION_SCHEMA, requestFingerprint, recordUsageOnce, recordEvent, appendDispute, reconcileUsage, listRegister, decisionForError } from './moderation-register.mjs';
 import { TASK_SCHEMA, bindTaskStore, getTask, listTasks, dueTasks, openTaskForJob, earliestOpenWake, setDisposition, recordIntegrity, markUnrecoverable, markFailed } from './provider-tasks.mjs';
 import { PREBUILT, PREBUILT_VERSION, refPlan, prebuiltScene, normalizePrebuilt } from './prebuilt-canon.mjs';
@@ -161,6 +163,7 @@ export class UserState extends DurableObject {
         return json(this.me());
       }
       if (b === 'render' && m === 'POST' && !c) return json(await this.admitRender(await this.body(request)));
+      if (b === 'render' && m === 'GET' && c && parts[4] === 'original') return this.qualOriginal(c);
       if (b === 'render' && m === 'GET' && c) return json(this.renderView(c));
       if (b === 'overview' && m === 'GET') return json({ email: this.meta('email'), ...this.me() });
       // Moderation register: READ the history, or APPEND a dispute entry. Neither changes any job, image, allotment or provider decision.
@@ -266,6 +269,29 @@ export class UserState extends DurableObject {
     if (!this.unlimited && used >= cap) return { ok: false, used };
     this.setMeta('claudeDay', { day, n: used + 1 });
     return { ok: true, used: used + 1 };
+  }
+  /** Qualification assets (see qual-assets.mjs): seeded once per name by the Worker, stored as private blobs in this owner's Durable Object. */
+  hasQual(name) { return isQualAsset(name) && !!this.meta(`qual_${name}`); }
+  seedQual(name, files) {
+    if (!isQualAsset(name)) throw new ApiError(404, 'NOT_FOUND');
+    const source = new Uint8Array(files.source), mask = new Uint8Array(files.mask);
+    if (sniffImage(source) !== 'image/png' || sniffImage(mask) !== 'image/png') throw new ApiError(400, 'FIELD_INVALID');
+    const old = this.meta(`qual_${name}`);
+    this.setMeta(`qual_${name}`, { sourceBlobId: this.putBlob(source, 'image/png'), maskBlobId: this.putBlob(mask, 'image/png') });
+    if (old) { this.delBlob(old.sourceBlobId); this.delBlob(old.maskBlobId); }
+    return true;
+  }
+  qualFor(name) {
+    const rec = this.meta(`qual_${name}`); if (!rec) return null;
+    const source = this.getBlob(rec.sourceBlobId), mask = this.getBlob(rec.maskBlobId);
+    return source && mask ? { source, mask, asset: QUAL_ASSETS[name] } : null;
+  }
+  /** Owner view of the ORIGINAL image a render job started from (the seeded qualification source). */
+  qualOriginal(jobId) {
+    const job = this.one('SELECT params FROM jobs WHERE id=? AND kind=?', jobId, 'render'); if (!job) throw new ApiError(404, 'NOT_FOUND');
+    const name = JSON.parse(job.params).stageRequests?.[0]?.qualAsset; const q = isQualAsset(name) ? this.qualFor(name) : null;
+    if (!q) throw new ApiError(404, 'NOT_FOUND');
+    return new Response(q.source.bytes, { headers: { 'content-type': 'image/png', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' } });
   }
   hasCanon(charId) { return this.meta(`canon_${charId}`)?.version === PREBUILT_VERSION; }
   seedCanon(charId, files) {
@@ -894,13 +920,16 @@ export class UserState extends DurableObject {
     if (!Array.isArray(reqs) || reqs.length !== 1 + extra.length) throw bad('stageRequests');
     const stageRequests = reqs.map((s, i) => {
       if (!obj(s)) throw bad(`stageRequests.${i}`);
-      only(s, ['prompt', 'surface', 'size', 'maskPngBase64'], `stageRequests.${i}`);
+      only(s, ['prompt', 'surface', 'size', 'maskPngBase64', 'qualAsset'], `stageRequests.${i}`);
       if (typeof s.prompt !== 'string' || !s.prompt.trim() || s.prompt.length > 4000) throw bad(`stageRequests.${i}.prompt`);
       if (s.surface !== undefined && s.surface !== 'sfw') throw bad(`stageRequests.${i}.surface`);   // the trusted surface is set server-side; adult surface is not reachable from this route
       if (s.size !== undefined && !IMAGE_SIZES.includes(s.size)) throw bad(`stageRequests.${i}.size`);
       if (s.maskPngBase64 !== undefined && (typeof s.maskPngBase64 !== 'string' || s.maskPngBase64.length > 20000)) throw bad(`stageRequests.${i}.maskPngBase64`);
       const wantsMask = i === 0 ? renderRequest.usesMask : renderRequest.extraStages[i - 1].usesMask;
-      if (wantsMask !== (s.maskPngBase64 !== undefined)) throw bad(`stageRequests.${i}.maskPngBase64`);
+      if (s.qualAsset !== undefined) {   // a named server-side source image + mask (single-stage regional edit): not combined with an uploaded mask, and its size is fixed by the asset
+        if (i !== 0 || extra.length || !isQualAsset(s.qualAsset) || s.maskPngBase64 !== undefined || !wantsMask || (s.size !== undefined && s.size !== QUAL_ASSETS[s.qualAsset].size)) throw bad(`stageRequests.${i}.qualAsset`);
+        if (!this.hasQual(s.qualAsset)) throw new ApiError(503, 'QUAL_ASSET_NOT_SEEDED');
+      } else if (wantsMask !== (s.maskPngBase64 !== undefined)) throw bad(`stageRequests.${i}.maskPngBase64`);
       return s;
     });
     const hash = await sha(JSON.stringify(stable({ renderRequest, stageRequests })));
@@ -947,7 +976,7 @@ export class UserState extends DurableObject {
   /** Owner view of a planned render job: the stored plan's stages, their states and costs, the booked usage. No prompts, no images. */
   renderView(jobId) {
     const job = this.jobView(jobId), rj = getRenderJob(this.regDb, jobId);
-    return { ...job, render: rj ? { state: rj.state, code: rj.code, stageFailed: rj.stageFailed, multiProvider: rj.plan.multiProvider, estimate: rj.plan.estimate,
+    return { ...job, fidelity: this.meta(`fidelity_${jobId}`, null), render: rj ? { state: rj.state, code: rj.code, stageFailed: rj.stageFailed, multiProvider: rj.plan.multiProvider, estimate: rj.plan.estimate,
       stages: listStages(this.regDb, jobId).map((s) => ({ index: s.index, role: s.role, provider: s.provider, modelId: s.modelId, state: s.state, code: s.code, costKind: s.costKind, costUsd: s.costUsd, holdsOutput: !!s.outputRef })) } : null,
       usage: this.q('SELECT id,usd,estimated FROM usage WHERE job_id=? ORDER BY id', jobId).map((u) => ({ id: u.id, usd: u.usd, estimated: !!u.estimated })) };
   }
@@ -977,12 +1006,21 @@ export class UserState extends DurableObject {
         generationEnabled: () => cfg.generationEnabled !== false,
         buildArgs: async ({ stage }) => {
           const sr = p.stageRequests?.[stage.index] ?? {};
+          if (sr.qualAsset) {   // named source image + white-edit mask; the executor composites the result back onto this exact source
+            const q = isQualAsset(sr.qualAsset) ? self.qualFor(sr.qualAsset) : null;
+            if (!q) throw new Error('QUAL_ASSET_UNAVAILABLE');
+            return { prompt: sr.prompt, surface: 'sfw', size: q.asset.size, watch: q.asset.watch,
+              mask: { bytes: q.mask.bytes, mime: 'image/png', convention: 'white-edit' },
+              referenceImages: [{ bytes: q.source.bytes, mime: 'image/png', label: 'the image to edit' }] };
+          }
           const mask = sr.maskBlobId ? (() => { const b = self.getBlob(sr.maskBlobId); return b ? { bytes: b.bytes, mime: b.mime } : null; })() : null;
           if (stage.usesMask && !mask) throw new Error('MASK_UNAVAILABLE');
           return { prompt: sr.prompt, surface: sr.surface ?? 'sfw', ...(sr.size ? { size: sr.size } : {}), ...(mask ? { mask } : {}) };
         },
         blobs: { put: async (bytes, mime) => self.putBlob(bytes, mime), get: async (id) => self.getBlob(id), del: async (id) => self.delBlob(id) },
         screen: async ({ bytes }) => (sniffImage(new Uint8Array(bytes)) !== 'image/png' ? { approved: false } : screenOutput({ bytes }, self.env)),
+        preserve: async ({ edited, source, mask, watch }) => preserveOutsideMask({ sourcePng: new Uint8Array(source.bytes), editedPng: new Uint8Array(edited), maskPng: new Uint8Array(mask.bytes), watch }),
+        onFidelity: (r) => self.setMeta(`fidelity_${jobId}`, r),
         deliver: async ({ bytes, mime, stage, sha256 }) => {
           const dup = self.q('SELECT id,meta FROM images WHERE job_id=?', jobId).find((r) => { try { return JSON.parse(r.meta).sha256 === sha256; } catch { return false; } });
           if (dup) return { imageId: dup.id };   // a resumed job must not store the same final image twice

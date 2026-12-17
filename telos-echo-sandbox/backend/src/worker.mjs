@@ -8,6 +8,7 @@ import { authenticate, AuthError } from './auth.mjs';
 import { runwareCheck } from './runware-check.mjs';
 import { PREBUILT, allRefFiles } from './prebuilt-canon.mjs';
 import { relayClaude } from './claude-relay.mjs';
+import { QUAL_ASSETS, isQualAsset } from './qual-assets.mjs';
 import html from '../ui/index.html';
 export { UserState } from './user-do.mjs';
 export { Ledger } from './ledger-do.mjs';
@@ -83,6 +84,16 @@ export default {
       if (!asset.ok) return err(404, 'NOT_FOUND');
       return withSec(new Response(asset.body, { headers: { 'content-type': 'text/html; charset=utf-8' } }), { 'content-security-policy': APP_CSP, 'cache-control': 'private, no-cache' });
     }
+    // Owner-only render qualification page (public/render-qual.html): starts the one qualified regional-edit job and shows original and edited side by side.
+    if (url.pathname === '/render-qual') {
+      if (request.method !== 'GET') return err(405, 'METHOD_NOT_ALLOWED');
+      if (!who.isOwner) return err(403, 'OWNER_ONLY');
+      const asset = await env.ASSETS.fetch(new Request(new URL('/render-qual.html', request.url)));
+      if (!asset.ok) return err(404, 'NOT_FOUND');
+      const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
+      const csp = `default-src 'none'; img-src 'self' blob: data:; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
+      return withSec(new Response((await asset.text()).replaceAll('__NONCE__', nonce).replaceAll('__EMAIL__', JSON.stringify(String(who.email ?? '')).replace(/</g, '\\u003c')), { headers: { 'content-type': 'text/html; charset=utf-8' } }), { 'content-security-policy': csp, 'cache-control': 'private, no-store' });
+    }
     if (url.pathname === '/test') {
       if (request.method !== 'GET') return err(405, 'METHOD_NOT_ALLOWED');
       const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
@@ -111,7 +122,20 @@ export default {
         const target = decodeURIComponent(parts[3]).toLowerCase();
         const stub = env.USER_STATE.get(env.USER_STATE.idFromName(target));
         const inner = new URL(request.url); inner.pathname = `/api/_admin/${parts.slice(4).join('/') || 'overview'}`; inner.search = url.search;
-        const req = new Request(inner, { method: m, headers: { 'x-telos-user': target, 'content-type': 'application/json' }, body: m === 'GET' ? undefined : request.body });
+        let bodyOut = m === 'GET' ? undefined : request.body;
+        if (m === 'POST' && parts[4] === 'render') {
+          // A render job that names a qualification asset: copy that asset (source image + mask, private files in this Worker's assets) into the user's Durable Object once.
+          const text = await request.text(); bodyOut = text;
+          let j = null; try { j = JSON.parse(text); } catch { /* the Durable Object rejects a bad body */ }
+          const name = j?.stageRequests?.[0]?.qualAsset;
+          if (isQualAsset(name) && !(await stub.hasQual(name))) {
+            const get = async (f) => { const a = await env.ASSETS.fetch(new Request(new URL(`/_refs/${f}`, request.url))); return a.ok ? new Uint8Array(await a.arrayBuffer()) : null; };
+            const [source, mask] = await Promise.all([get(QUAL_ASSETS[name].source), get(QUAL_ASSETS[name].mask)]);
+            if (!source || !mask) return err(503, 'QUAL_ASSET_NOT_DEPLOYED');
+            await stub.seedQual(name, { source, mask });
+          }
+        }
+        const req = new Request(inner, { method: m, headers: { 'x-telos-user': target, 'content-type': 'application/json' }, body: bodyOut });
         return withSec(await stub.fetch(req));
       }
       return err(404, 'NOT_FOUND');

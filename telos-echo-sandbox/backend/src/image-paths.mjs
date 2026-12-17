@@ -22,7 +22,7 @@
  *  - Runware may NOT serve the sfw pathway until a real output screener is registered and selected (safety.mjs OUTPUT_SCREENERS).
  */
 import { outputScreeningActive } from './safety.mjs';
-import { RUNWARE_DEFAULT_MODEL_ID, isActive, isExcludedId, getEntry, statusOf, qualifiedFor } from './render-registry.mjs';
+import { RUNWARE_DEFAULT_MODEL_ID, isActive, isExcludedId, getEntry, statusOf, qualifiedFor, envAllows, isPlannedOnly } from './render-registry.mjs';
 
 export const PATHWAYS = Object.freeze(['sfw', 'lowmod']);
 export const PROVIDERS = Object.freeze(['openai', 'runware']);
@@ -50,12 +50,12 @@ export function providerFor(env, pathway) {
  * planner uses it once per stage, so each stage of a planned multi-provider job is authorized on its own provider's gates.
  * Passing one stage's gates never authorizes another stage. Throws ImagePathError; never falls back.
  */
-export function resolveProviderGates(env, { provider, pathway, hasMask = false, devMock = false, adultAuthorized = false, screeningActive = outputScreeningActive(env) }) {
+export function resolveProviderGates(env, { provider, pathway, hasMask = false, maskSupported = false, devMock = false, adultAuthorized = false, screeningActive = outputScreeningActive(env) }) {
   if (!PATHWAYS.includes(pathway)) throw new ImagePathError('IMAGE_PATH_UNKNOWN', pathway);
   if (!PROVIDERS.includes(provider)) throw new ImagePathError('IMAGE_PATH_PROVIDER_INVALID', pathway);
   if (provider === 'runware') {
     if (!env.RUNWARE_API_KEY) throw new ImagePathError('IMAGE_PATH_RUNWARE_KEY_MISSING', pathway);
-    if (hasMask) throw new ImagePathError('IMAGE_PATH_RUNWARE_MASK_UNSUPPORTED', pathway);
+    if (hasMask && maskSupported !== true) throw new ImagePathError('IMAGE_PATH_RUNWARE_MASK_UNSUPPORTED', pathway);   // only a stage whose registry entry has a verified mask convention may pass maskSupported
     if (pathway === 'sfw' && screeningActive !== true) throw new ImagePathError('IMAGE_PATH_RUNWARE_SFW_SCREENING_REQUIRED', pathway);
     if (pathway === 'lowmod') {
       if (env.RUNWARE_ADULT_PATH_AUTHORIZED !== 'true') throw new ImagePathError('IMAGE_PATH_RUNWARE_ADULT_NOT_AUTHORIZED', pathway);
@@ -102,7 +102,7 @@ export function selectRenderer(env, args, { factories, devMock = false, openaiMo
     // unqualified, held or excluded (FLUX and derivatives) model. Unset still means the existing default, so behavior is unchanged.
     const modelId = env.RUNWARE_MODEL || RUNWARE_DEFAULT_MODEL_ID;
     if (isExcludedId(`runware/${modelId}`) || isExcludedId(modelId)) throw new ImagePathError('IMAGE_PATH_MODEL_EXCLUDED', pathway);
-    if (!isActive(`runware/${modelId}`)) throw new ImagePathError('IMAGE_PATH_MODEL_NOT_ACTIVE', pathway);
+    if (!isActive(`runware/${modelId}`) || isPlannedOnly(getEntry(`runware/${modelId}`))) throw new ImagePathError('IMAGE_PATH_MODEL_NOT_ACTIVE', pathway);   // a planned-only specialist is never a pathway default
   }
   const render = provider === 'runware'
     ? factories.runware({
@@ -135,15 +135,17 @@ export function selectRenderer(env, args, { factories, devMock = false, openaiMo
  * the job's pathway, and that the stage's model is still ACTIVE in the render registry and qualified for the stage's role (so a model
  * deactivated, or a gate closed, between planning and execution stops the job). Never falls back to another model or provider.
  */
-export function authorizeStage(env, { stage, pathway, hasMask = false, devMock = false, adultAuthorized = false, screeningActive = outputScreeningActive(env) }) {
+export function authorizeStage(env, { stage, pathway, hasMask = false, maskConvention = 'transparent-repaints', devMock = false, adultAuthorized = false, screeningActive = outputScreeningActive(env) }) {
   if (!stage || !stage.modelId || !stage.provider) throw new ImagePathError('IMAGE_PATH_STAGE_INVALID', pathway);
   const entry = getEntry(stage.modelId);
   if (!entry || entry.provider !== stage.provider) throw new ImagePathError('IMAGE_PATH_MODEL_NOT_ACTIVE', pathway);
   if (isExcludedId(stage.modelId) || statusOf(entry) === 'excluded') throw new ImagePathError('IMAGE_PATH_MODEL_EXCLUDED', pathway);
   if (!isActive(stage.modelId) || !qualifiedFor(entry, stage.role)) throw new ImagePathError('IMAGE_PATH_MODEL_NOT_ACTIVE', pathway);
+  if (!envAllows(env, entry)) throw new ImagePathError('IMAGE_PATH_MODEL_NOT_ACTIVE', pathway);
   if (hasMask && !(entry.caps.mask.supported === true && entry.caps.mask.verified === true)) throw new ImagePathError('IMAGE_PATH_MASK_UNSUPPORTED', pathway);
+  if (hasMask && entry.caps.mask.convention !== maskConvention) throw new ImagePathError('IMAGE_PATH_MASK_CONVENTION_MISMATCH', pathway);   // a mask is only ever given to a model that reads that convention
   if (!stageProvidersFor(env, pathway).includes(stage.provider)) throw new ImagePathError('IMAGE_PATH_PROVIDER_NOT_AUTHORIZED', pathway);
-  resolveProviderGates(env, { provider: stage.provider, pathway, hasMask, devMock, adultAuthorized, screeningActive });
+  resolveProviderGates(env, { provider: stage.provider, pathway, hasMask, maskSupported: hasMask && entry.caps.mask.supported === true && entry.caps.mask.verified === true, devMock, adultAuthorized, screeningActive });
   return { entry, pathway, provider: stage.provider };
 }
 
@@ -152,7 +154,7 @@ export function buildStageRenderer(env, stage, { factories, devMock = false, qua
   const allowLowModeration = env.ECHO_LOW_MODERATION !== 'false';
   const entry = getEntry(stage.modelId);
   const render = stage.provider === 'runware'
-    ? factories.runware({ apiKey: env.RUNWARE_API_KEY, allowLowModeration, model: entry.modelRef, ...runwareOptions, ...(devMock && env.RUNWARE_API_BASE ? { apiRoot: env.RUNWARE_API_BASE } : {}) })
+    ? factories.runware({ apiKey: env.RUNWARE_API_KEY, allowLowModeration, model: entry.modelRef, ...(entry.profile ? { profile: entry.profile } : {}), ...runwareOptions, ...(devMock && env.RUNWARE_API_BASE ? { apiRoot: env.RUNWARE_API_BASE } : {}) })
     : factories.openai({ apiKey: env.OPENAI_API_KEY || (devMock ? 'mock-key' : undefined), model: entry.modelRef, allowLowModeration, ...(devMock ? { apiRoot: env.OPENAI_API_BASE } : {}) });
   return async (a) => {
     const result = await render({ ...a, quality, size: a.size || size, moderationMode });

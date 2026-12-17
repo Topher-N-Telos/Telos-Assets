@@ -233,3 +233,51 @@ test('the executor is injected, not ambient: no environment, network or storage 
   assert.doesNotMatch(code, /process\.env|fetch\(|runware-image-api|openai-image-api|ledger\.|setTimeout|Math\.random/);
   assert.deepEqual([...code.matchAll(/from '([^']+)'/g)].map((m) => m[1]).sort(), ['./image-paths.mjs', './moderation-register.mjs', './provider-tasks.mjs', './render-plan.mjs', './render-registry.mjs']);
 });
+
+// ---------- regional edit by the qualified specialist (white-edit mask): composite, measure, screen, deliver ----------
+import { preserveOutsideMask } from '../../src/fidelity.mjs';
+import { encodePng, decodePng } from '../../src/png.mjs';
+const JUGID = 'runware/rundiffusion:200@100';
+const JENV = { OPENAI_API_KEY: 'o', RUNWARE_API_KEY: 'r', SFW_STAGE_PROVIDERS: 'runware', RENDER_STAGING_MODELS: JUGID, OUTPUT_SCREENING_PROVIDER: 'openai-moderation' };
+const SW = 48, SH = 64;
+const mk = (fn, ch = 3) => { const d = new Uint8Array(SW * SH * ch); for (let y = 0; y < SH; y++) for (let x = 0; x < SW; x++) { const v = fn(x, y); for (let c = 0; c < ch; c++) d[(y * SW + x) * ch + c] = v[c] ?? v[0]; } return { width: SW, height: SH, channels: ch, data: d }; };
+const inR = (x, y) => x >= 14 && x < 34 && y >= 44 && y < 58;
+async function jugRig({ providerPng, deps = {} } = {}) {
+  const src = mk((x, y) => [(x * 4) & 255, (y * 3) & 255, 90]), msk = mk((x, y) => (inR(x, y) ? [255] : [0]), 1);
+  const srcPng = await encodePng(src), mskPng = await encodePng(msk);
+  const out = providerPng ?? await encodePng(mk((x, y) => (inR(x, y) ? [240, 240, 240] : [(x * 4 + 1) & 255, (y * 3) & 255, 90])));
+  const w = world({ bytes: Buffer.from(out) }); const reports = [];
+  const r = rig({ env: JENV, w, plan: planRender({ ...JENV, RENDER_MAX_USD_PER_JOB: '0.04' }, { pathway: 'sfw', role: 'regional_edit', modelId: JUGID, usesMask: true }, { screeningActive: true }) });
+  r.seen = [];
+  r.deps.buildArgs = () => ({ prompt: 'p', surface: 'sfw', size: '1024x1536', mask: { bytes: mskPng, mime: 'image/png', convention: 'white-edit' }, referenceImages: [{ bytes: srcPng, mime: 'image/png', label: 'the image to edit' }], watch: { head: [0, 0, 48, 20] } });
+  r.deps.factories.runware = (o) => createRunwareImageAdapter({ ...o, fetchFn: async (u, init) => { const t = JSON.parse(init.body)[0]; if (t.taskType === 'imageInference') r.seen.push(t); return w.fetch(u, init); }, now: w.now, sleep: w.sleep, maxWaitMs: 5000, resumeDelayMs: 1000 });
+  r.deps.preserve = ({ edited, source, mask, watch }) => preserveOutsideMask({ sourcePng: new Uint8Array(source.bytes), editedPng: new Uint8Array(edited), maskPng: new Uint8Array(mask.bytes), watch });
+  r.deps.onFidelity = (x) => reports.push(x);
+  Object.assign(r.deps, deps);
+  return Object.assign(r, { src, srcPng, reports });
+}
+
+test('regional edit: the provider output is composited onto the original, measured, screened and only then delivered; cost booked once', async () => {
+  const r = await jugRig(); await start(r);
+  const out = await runRenderJob(r.db, 'job1', r.deps);
+  assert.equal(out.status, 'complete', JSON.stringify(out));
+  assert.equal(r.seen.length, 1); assert.equal(r.seen[0].model, 'rundiffusion:200@100'); assert.ok(r.seen[0].inputs.seedImage && r.seen[0].inputs.maskImage);
+  assert.equal(r.reports.length, 1); assert.equal(r.reports[0].ok, true); assert.equal(r.reports[0].report.final.changedOutsideGuardBand, 0); assert.equal(r.reports[0].report.final.changedInWatchRegions.head, 0);
+  const final = await decodePng(r.delivered[0].bytes);
+  assert.deepEqual([...final.data.subarray(0, 3 * SW * 10)], [...r.src.data.subarray(0, 3 * SW * 10)]);   // the head rows are the original's own pixels
+  assert.deepEqual([usage(r).length, listStages(r.db, 'job1')[0].costKind], [1, 'billed']);
+  assert.equal(r.delivered.length, 1); assert.equal(sha(Buffer.from(r.delivered[0].bytes)), listStages(r.db, 'job1')[0].outputSha256);
+});
+
+test('regional edit fails closed: no preservation hook, a failed fidelity check, or a rejected screen means nothing is delivered (the provider charge stays booked)', async () => {
+  let r = await jugRig({ deps: { preserve: undefined } }); await start(r);
+  assert.deepEqual([(await runRenderJob(r.db, 'job1', r.deps)).code, r.delivered.length, usage(r).length], ['FIDELITY_CHECK_REQUIRED', 0, 1]);
+  const drift = await encodePng(mk((x, y) => [(x * 4 + 90) & 255, 10, 200]));
+  r = await jugRig({ providerPng: drift }); await start(r);
+  assert.deepEqual([(await runRenderJob(r.db, 'job1', r.deps)).code, r.delivered.length, usage(r).length, r.reports[0].ok], ['FIDELITY_RAW_DRIFT_EXCEEDED', 0, 1, false]);
+  r = await jugRig({ deps: { screen: async () => ({ approved: false }) } }); await start(r);
+  assert.deepEqual([(await runRenderJob(r.db, 'job1', r.deps)).code, r.delivered.length, r.blobs.size], ['IMAGE_FAILED_SAFEGUARDS_OR_FIDELITY', 0, 0]);
+  // an OpenAI-convention mask can never be handed to the specialist, and a white-edit mask can never reach OpenAI
+  r = await jugRig({ deps: { buildArgs: () => ({ prompt: 'p', surface: 'sfw', mask: { bytes: new Uint8Array([1]), mime: 'image/png', convention: 'transparent-repaints' }, referenceImages: [] }) } }); await start(r);
+  assert.deepEqual([(await runRenderJob(r.db, 'job1', r.deps)).code, r.seen.length], ['IMAGE_PATH_MASK_CONVENTION_MISMATCH', 0]);
+});

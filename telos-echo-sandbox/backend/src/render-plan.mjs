@@ -22,7 +22,7 @@
  *  - Cost and latency estimates are the providers' PUBLISHED figures from the register, not measurements. Missing = unknown (null).
  */
 import { resolveProviderGates, providerFor, stageProvidersFor } from './image-paths.mjs';
-import { ROLES, activeModelFor, getEntry, statusOf, qualifiedFor, baseStatus, isExcludedFamily } from './render-registry.mjs';
+import { ROLES, activeModelFor, getEntry, statusOf, qualifiedFor, baseStatus, isExcludedFamily, envAllows } from './render-registry.mjs';
 
 export const DEFAULT_MAX_STAGES = 4;
 /** Roles that may be added as an extra stage, each with the trigger that justifies it. */
@@ -47,7 +47,7 @@ export function executionLimits(env) {
   });
 }
 
-function resolveStageModel({ allowed, role, modelId, provider, usesMask, index }) {
+function resolveStageModel({ env, allowed, role, modelId, provider, usesMask, index }) {
   if (modelId) {
     const entry = getEntry(modelId);
     if (!entry) {
@@ -59,11 +59,12 @@ function resolveStageModel({ allowed, role, modelId, provider, usesMask, index }
     if (provider && entry.provider !== provider) throw new RenderPlanError('PLAN_PROVIDER_MISMATCH', { stage: index, modelId, provider });
     if (!allowed.includes(entry.provider)) throw new RenderPlanError('PLAN_PROVIDER_NOT_AUTHORIZED_FOR_PATHWAY', { stage: index, provider: entry.provider });
     if (!qualifiedFor(entry, role)) throw new RenderPlanError('PLAN_MODEL_ROLE_NOT_QUALIFIED', { stage: index, modelId, role });
+    if (!envAllows(env, entry)) throw new RenderPlanError('PLAN_MODEL_NOT_ALLOWED_IN_THIS_ENVIRONMENT', { stage: index, modelId });
     return entry;
   }
   if (provider && !allowed.includes(provider)) throw new RenderPlanError('PLAN_PROVIDER_NOT_AUTHORIZED_FOR_PATHWAY', { stage: index, provider });
   // Capability selection at planning time, in the pathway's provider order. Deterministic; consulted before the job starts only.
-  const found = (provider ? [provider] : allowed).map((p) => activeModelFor(p, role)).filter(Boolean);
+  const found = (provider ? [provider] : allowed).map((p) => activeModelFor(p, role, env)).filter(Boolean);
   if (!found.length) throw new RenderPlanError('PLAN_NO_ACTIVE_MODEL_FOR_ROLE', { stage: index, role, providers: provider ? [provider] : allowed });
   if (!usesMask) return found[0];
   const masked = found.find((e) => e.caps.mask.supported === true && e.caps.mask.verified === true);
@@ -94,14 +95,14 @@ export function planRender(env, request, context = {}) {
       if (!(w.role in STAGE_TRIGGER_FOR_ROLE)) throw new RenderPlanError('PLAN_ROLE_NOT_AN_EXTRA_STAGE', { stage: index, role: w.role });
       if (w.trigger !== STAGE_TRIGGER_FOR_ROLE[w.role]) throw new RenderPlanError('PLAN_STAGE_TRIGGER_REQUIRED', { stage: index, role: w.role });
     }
-    const entry = resolveStageModel({ allowed, role: w.role, modelId: w.modelId, provider: w.provider, usesMask: w.usesMask, index });
+    const entry = resolveStageModel({ env, allowed, role: w.role, modelId: w.modelId, provider: w.provider, usesMask: w.usesMask, index });
     if (w.usesMask && entry.caps.mask.supported !== true) throw new RenderPlanError('PLAN_MASK_UNSUPPORTED', { stage: index, modelId: entry.id });
     if (w.usesMask && entry.caps.mask.verified !== true) throw new RenderPlanError('PLAN_MASK_CONVENTION_UNVERIFIED', { stage: index, modelId: entry.id });
     // Independent authorization: this stage's own provider on this pathway, by the same function the renderer uses.
-    resolveProviderGates(env, { provider: entry.provider, pathway, hasMask: w.usesMask, devMock: context.devMock === true, adultAuthorized: context.adultAuthorized === true,
+    resolveProviderGates(env, { provider: entry.provider, pathway, hasMask: w.usesMask, maskSupported: entry.caps.mask.supported === true && entry.caps.mask.verified === true, devMock: context.devMock === true, adultAuthorized: context.adultAuthorized === true,
       ...(context.screeningActive !== undefined ? { screeningActive: context.screeningActive } : {}) });
     return Object.freeze({
-      index, role: w.role, modelId: entry.id, provider: entry.provider, modelRef: entry.modelRef, usesMask: w.usesMask, extra: w.extra, trigger: w.trigger,
+      index, role: w.role, modelId: entry.id, provider: entry.provider, modelRef: entry.modelRef, usesMask: w.usesMask, maskConvention: w.usesMask ? entry.caps.mask.convention : null, extra: w.extra, trigger: w.trigger,
       authorization: Object.freeze({ pathway, provider: entry.provider, gatesPassed: true }), onRefusal: 'terminate_job', onFailure: 'terminate_job'
     });
   });

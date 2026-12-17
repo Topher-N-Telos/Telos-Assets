@@ -128,9 +128,17 @@ test('inactive models stay inactive: excluded (flagged or by identifier), unknow
   assert.equal(err(() => planRender(MULTI, { pathway: 'sfw', role: 'scene', modelId: flux.id }, { screeningActive: true })), 'PLAN_MODEL_EXCLUDED');
   assert.equal(err(() => planRender(MULTI, { pathway: 'sfw', role: 'scene', modelId: 'runware/vendor:flux-lite@1' }, { screeningActive: true })), 'PLAN_MODEL_EXCLUDED');
   assert.equal(err(() => planRender(MULTI, { pathway: 'sfw', role: 'scene', modelId: 'runware/vendor:unknown@1' }, { screeningActive: true })), 'PLAN_MODEL_UNKNOWN');
-  for (const id of ['runware/alibaba:qwen-image-edit@2511', 'runware/bytedance:seedream@5.5', 'runware/rundiffusion:200@100', 'google/gemini-nano-banana-pro', 'runware/google:gemini-nano-banana@3', 'runware/exactly:illustrative@training'])
+  for (const id of ['runware/alibaba:qwen-image-edit@2511', 'runware/bytedance:seedream@5.5', 'google/gemini-nano-banana-pro', 'runware/google:gemini-nano-banana@3', 'runware/exactly:illustrative@training'])
     assert.equal(err(() => planRender(MULTI, { pathway: 'sfw', role: 'scene', modelId: id }, { screeningActive: true })), 'PLAN_MODEL_NOT_ACTIVE', id);
   assert.equal(err(() => planRender(ENV, { pathway: 'sfw', role: 'lora_inference', modelId: OPENAI })), 'PLAN_MODEL_ROLE_NOT_QUALIFIED');
+  // the qualified specialist: only for regional_edit, only where the staging allowlist names it
+  const JUG = 'runware/rundiffusion:200@100', JENV = { ...MULTI, RENDER_STAGING_MODELS: JUG };
+  assert.equal(err(() => planRender(JENV, { pathway: 'sfw', role: 'scene', modelId: JUG }, { screeningActive: true })), 'PLAN_MODEL_ROLE_NOT_QUALIFIED');
+  assert.equal(err(() => planRender(MULTI, { pathway: 'sfw', role: 'regional_edit', modelId: JUG, usesMask: true }, { screeningActive: true })), 'PLAN_MODEL_NOT_ALLOWED_IN_THIS_ENVIRONMENT');
+  assert.equal(err(() => planRender(JENV, { pathway: 'sfw', role: 'regional_edit', modelId: JUG, usesMask: true })), 'IMAGE_PATH_RUNWARE_SFW_SCREENING_REQUIRED');   // no screener, no Runware on SFW
+  const jp = planRender({ ...JENV, RENDER_MAX_USD_PER_JOB: '0.04' }, { pathway: 'sfw', role: 'regional_edit', modelId: JUG, usesMask: true }, { screeningActive: true });
+  assert.deepEqual([jp.stages[0].modelId, jp.stages[0].maskConvention, jp.estimate.usdHigh], [JUG, 'white-edit', 0.0225]);
+  assert.equal(err(() => planRender({ ...JENV, RENDER_MAX_USD_PER_JOB: '0.02' }, { pathway: 'sfw', role: 'regional_edit', modelId: JUG, usesMask: true }, { screeningActive: true })), 'PLAN_COST_LIMIT_EXCEEDED');
   assert.equal(err(() => planRender(ENV, { pathway: 'sfw', role: 'bogus' })), 'PLAN_UNKNOWN_ROLE');
   // a stage list can never reach an unqualified model by capability search either
   for (const role of Object.keys(STAGE_TRIGGER_FOR_ROLE)) {

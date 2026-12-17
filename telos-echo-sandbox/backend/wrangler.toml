@@ -57,7 +57,8 @@ LOWMOD_IMAGE_PROVIDER = "openai"
 # Runware's adult path has a second lock: RUNWARE_ADULT_PATH_AUTHORIZED must be set to "true" (deliberately NOT set here) and the
 # user must carry the server-side adult authorization; otherwise lowmod renders fail with an explicit error.
 # Secrets for staging (set on telos-echo-api-staging, never here): RUNWARE_API_KEY (development key), OWNER_EMAIL, ALLOWED_EMAILS,
-# ACCESS_TEAM_DOMAIN, ACCESS_AUD (a separate Cloudflare Access application for the staging URL). No OPENAI_API_KEY is needed.
+# ACCESS_TEAM_DOMAIN, ACCESS_AUD (a separate Cloudflare Access application for the staging URL). OPENAI_API_KEY is needed ONLY for the output
+# screener (moderation checks are free); without it every screened image is rejected.
 # ---------------------------------------------------------------------------------------------------------------------------
 [env.staging]
 name = "telos-echo-api-staging"
@@ -88,6 +89,12 @@ GENERATION_ENABLED = "false"
 RUNWARE_CHECK_ENABLED = "true"
 SFW_IMAGE_PROVIDER = "openai"
 LOWMOD_IMAGE_PROVIDER = "runware"
+# Live regional-edit qualification (one specialist, SFW, planned stages only). Each line is a separate gate:
+SFW_STAGE_PROVIDERS = "runware"                              # planned SFW stages may run on Runware; the SFW default provider stays openai
+RENDER_STAGING_MODELS = "runware/rundiffusion:200@100"       # the only place the qualified specialist can run (production never sets this)
+OUTPUT_SCREENING_PROVIDER = "openai-moderation"              # the registered output screener (needs the OPENAI_API_KEY secret to approve anything)
+RENDER_MAX_USD_PER_JOB = "0.04"                              # per-job cost limit, checked at planning and again before each stage
+RENDER_MAX_STAGES = "1"
 MAX_CALLS_PER_DAY_USER = "1"
 MAX_USD_PER_DAY = "0.1"
 MAX_USD_PER_MONTH = "0.1"

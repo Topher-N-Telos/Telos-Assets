@@ -125,7 +125,11 @@ test('SFW activation of Runware requires real output screening; OpenAI SFW and t
   assert.equal(resolveImagePath({ OPENAI_API_KEY: 'o' }, { pathway: 'sfw' }).provider, 'openai');
   assert.equal(resolveImagePath({ OPENAI_API_KEY: 'o', RUNWARE_API_KEY: 'r', LOWMOD_IMAGE_PROVIDER: 'runware', RUNWARE_ADULT_PATH_AUTHORIZED: 'true' }, { pathway: 'lowmod', adultAuthorized: true }).provider, 'runware');
   const toml = readFileSync(new URL('../../wrangler.toml', import.meta.url), 'utf8');
-  assert.ok(!/OUTPUT_SCREENING_PROVIDER/.test(toml) && /\[env\.staging\.vars\][\s\S]*SFW_IMAGE_PROVIDER = "openai"/.test(toml));
+  // the SFW default provider stays openai everywhere; ONLY the staging block selects the registered screener; production (everything before [env.staging]) never does
+  assert.ok(/\[env\.staging\.vars\][\s\S]*SFW_IMAGE_PROVIDER = "openai"/.test(toml));
+  assert.ok(!/OUTPUT_SCREENING_PROVIDER|RENDER_STAGING_MODELS|SFW_STAGE_PROVIDERS/.test(toml.slice(0, toml.indexOf('[env.staging]'))));
+  assert.match(toml.slice(toml.indexOf('[env.staging.vars]')), /OUTPUT_SCREENING_PROVIDER = "openai-moderation"/);
+  assert.match(toml, /GENERATION_ENABLED = "false"/);
 });
 
 test('reconcile: an estimate is replaced (set, not added) by the real price; a real charge is never touched; repeating changes nothing', () => {

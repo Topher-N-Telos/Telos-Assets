@@ -37,6 +37,13 @@ const MAX_REFERENCE_BYTES = 20 * 1024 * 1024;   // our own cap, tighter than Run
 export const RUNWARE_DEFAULT_MODEL = 'openai:gpt-image@2.6-sunburst';
 const REF_MIMES = ['image/png', 'image/jpeg', 'image/webp'];
 const QUALITIES = ['low', 'medium', 'high'];
+/**
+ * Request profiles for specialist inpaint models (white = edit). Parameters are the documented ones for the model (runware.ai/docs/models):
+ * steps 1-50, CFGScale 0-20, strength 0-1 (needs inputs.seedImage), maskMargin 32-128. Fixed here so a job cannot choose them.
+ */
+export const INPAINT_PROFILES = Object.freeze({
+  'runware-juggernaut-z-inpaint-v1': Object.freeze({ params: Object.freeze({ steps: 28, CFGScale: 6, strength: 0.9, maskMargin: 64 }) })
+});
 
 function parseSize(size) {
   const m = /^(\d{3,4})x(\d{3,4})$/.exec(String(size));
@@ -128,6 +135,7 @@ export function createRunwareImageAdapter({
   allowLowModeration = false,
   timeoutMs = 180000,
   apiRoot = API_ROOT,   // overridable only for local mock-server tests
+  profile = 'runware-gpt-image-2.6-v1',   // request profile: how this model is called (see INPAINT_PROFILES); the registry names it, nothing else selects it
   taskStore = null,     // durable async mode (see header); null = legacy single synchronous request
   submitTimeoutMs = 30000, pollTimeoutMs = 30000,
   pollInitialMs = 1500, pollMaxMs = 10000,
@@ -256,7 +264,12 @@ export function createRunwareImageAdapter({
   return async function render({ prompt, referenceImages = [], surface, quality = 'high', size = '1024x1536', background, mask, moderationMode, taskFingerprint = null }) {
     if (!['sfw', 'adult'].includes(surface)) throw new Error('UNTRUSTED_SURFACE');
     if (!prompt || typeof prompt !== 'string') throw new Error('PROMPT_REQUIRED');
-    if (mask) throw new Error('RUNWARE_MASK_UNSUPPORTED');
+    const inpaint = INPAINT_PROFILES[profile] ?? null;
+    if (mask && !inpaint) throw new Error('RUNWARE_MASK_UNSUPPORTED');
+    if (inpaint && (!mask || !referenceImages.length)) throw new Error('RUNWARE_INPAINT_REQUIRES_SOURCE_AND_MASK');
+    // Mask semantics are explicit, never translated: a mask must be declared in Runware's own convention (white = edit, black = keep).
+    if (inpaint && mask.convention !== 'white-edit') throw new Error('RUNWARE_MASK_CONVENTION_MISMATCH');
+    if (inpaint && referenceImages.length !== 1) throw new Error('RUNWARE_INPAINT_ONE_SOURCE_ONLY');
     if (referenceImages.length > MAX_REFERENCE_IMAGES) throw new Error('TOO_MANY_REFERENCES');
     if (!QUALITIES.includes(quality)) throw new Error('INVALID_IMAGE_QUALITY');
     const { width, height } = parseSize(size);
@@ -271,7 +284,21 @@ export function createRunwareImageAdapter({
       return `data:${ref.mime};base64,${bytes.toString('base64')}`;
     });
 
-    const task = {
+    const dataUri = (m) => { if (!REF_MIMES.includes(m?.mime)) throw new Error('UNSUPPORTED_CANON_REFERENCE_FORMAT'); const b = Buffer.from(m.bytes); if (!b.length || b.length > MAX_REFERENCE_BYTES) throw new Error('CANON_REFERENCE_INVALID_SIZE'); return `data:${m.mime};base64,${b.toString('base64')}`; };
+    const task = inpaint ? {
+      taskType: 'imageInference',
+      taskUUID: crypto.randomUUID(),
+      model,
+      positivePrompt: prompt,
+      width, height,
+      outputType: 'base64Data',
+      outputFormat: 'PNG',
+      numberResults: 1,
+      includeCost: true,
+      ...inpaint.params,
+      safety: { blockContent: true },   // Runware screens the text and input image before generation, free of charge; our own output screening still runs after
+      inputs: { seedImage: dataUri(referenceImages[0]), maskImage: dataUri(mask) }
+    } : {
       taskType: 'imageInference',
       taskUUID: crypto.randomUUID(),
       model,

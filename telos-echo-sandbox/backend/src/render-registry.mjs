@@ -85,6 +85,24 @@ const HAND_AUTHORED = [
   }
 ];
 
+/**
+ * Juggernaut Z (RunDiffusion, Z-Image Base fine-tune), the single specialist under live qualification for REGIONAL EDITS only.
+ * Mask convention is Runware's own: white = edit, black = keep (declared per request, never translated). `published` is the cost range for the
+ * ONE request shape this profile sends (1024x1536, 28 steps): Runware's measured prices are $0.01092 (1024x1024, 20 steps) and $0.01794
+ * (1024x1024, 35 steps) and an inpaint example at 768x1024 of $0.00962. The upper figure below is Telos's own extrapolation to 1024x1536 at 28 steps
+ * (about $0.022), rounded up; the real per-call price comes back from the provider (includeCost) and is what gets booked.
+ */
+const juggernaut = findInventory('rundiffusion:200@100');
+const JUGGERNAUT_Z = juggernaut && {
+  ...fromInventory(juggernaut),
+  roles: juggernaut.roles, edit: 'A',
+  caps: { maxReferences: 1, mask: Object.freeze({ supported: true, convention: 'white-edit', verified: true }) },
+  published: { usd: [0.0096, 0.0225], sec: [10, 40] },
+  source: 'qualification', profile: 'runware-juggernaut-z-inpaint-v1'
+};
+if (!JUGGERNAUT_Z) throw new Error('RENDER_REGISTRY_JUGGERNAUT_Z_MISSING_FROM_INVENTORY');
+HAND_AUTHORED.push(JUGGERNAUT_Z);
+
 const HAND_IDS = new Set(HAND_AUTHORED.map((e) => e.id));
 const ENTRIES = Object.freeze([
   ...HAND_AUTHORED,
@@ -98,6 +116,13 @@ if (BY_ID.size !== ENTRIES.length) throw new Error('RENDER_REGISTRY_DUPLICATE_ID
  * do), the evidence for it, and who approved it. Adding an entry here without a request profile throws at load.
  */
 export const ACTIVATIONS = Object.freeze({
+  [`runware/${JUGGERNAUT_Z.modelRef}`]: Object.freeze({
+    qualifiedFor: Object.freeze(['regional_edit']),
+    basis: 'Live qualification of one specialist for non-explicit regional edits, SFW pathway, planned stages only (Chris, 2026-12-17). Not qualified for any other role, pathway or use; no production, adult or commercial clearance.',
+    approvedBy: 'owner',
+    plannedOnly: true,                       // never selected as a pathway default (selectRenderer refuses it)
+    envAllowlist: 'RENDER_STAGING_MODELS'    // runs only where this variable names the model; production never sets it
+  }),
   [`openai/${OPENAI_DEFAULT_MODEL_ID}`]: Object.freeze({
     qualifiedFor: Object.freeze(['scene', 'identity', 'multi_character', 'regional_edit', 'style', 'asset_isolation']),
     basis: 'Production baseline: the existing OpenAI SFW pipeline (Master 23.1 lead model; Pass A adapter, 42 end-to-end tests).', approvedBy: 'owner'
@@ -135,6 +160,14 @@ export function roleCode(entry, role) {
   return entry.roles[ROLE_INDEX[role]];
 }
 export const getEntry = (id) => BY_ID.get(id) ?? null;
+/** An activation with an envAllowlist runs only where that variable (comma-separated model ids) names the model. Unset or absent = not allowed. */
+export function envAllows(env, entry) {
+  const a = ACTIVATIONS[entry?.id];
+  if (!a) return false;
+  if (!a.envAllowlist) return true;
+  return String(env?.[a.envAllowlist] ?? '').split(',').map((x) => x.trim()).filter(Boolean).includes(entry.id);
+}
+export const isPlannedOnly = (entry) => ACTIVATIONS[entry?.id]?.plannedOnly === true;
 export const statusOf = (entry) => (ACTIVATIONS[entry.id] ? 'active' : baseStatus(entry));
 export const isActive = (id) => { const e = BY_ID.get(id); return !!e && statusOf(e) === 'active'; };
 export const isExcludedId = (id) => { const e = BY_ID.get(id); return e ? baseStatus(e) === 'excluded' : isExcludedFamily({ id }); };
@@ -167,8 +200,8 @@ export function candidatesFor(role, { provider = null, includeNotLive = false, r
 }
 
 /** The active model for a provider and role (what a job runs). Null if none: a missing model is an error, never a silent substitute. */
-export function activeModelFor(provider, role) {
-  return candidatesFor(role, { provider, activeOnly: true })[0]?.entry ?? null;
+export function activeModelFor(provider, role, env = {}) {
+  return candidatesFor(role, { provider, activeOnly: true }).find((c) => envAllows(env, c.entry))?.entry ?? null;
 }
 
 /** Summary used by tests and the owner view: counts by status. */
