@@ -12,6 +12,7 @@ import { selectRenderer, resolveImagePath, pathwayFor, ImagePathError } from './
 import { ApiError, parseConfig, costFromUsage, dayKey, containsMinorSignal, sniffImage, firstNumber, normalizeOnboarding, KINDS, isKind, baseKind } from './common.mjs';
 import { screenUpload, screenOutput } from './safety.mjs';
 import { sha256Hex } from './moderation-register.mjs';
+import { EXEC_SCHEMA, isPlannedJob, planAndStart, runRenderJob } from './render-exec.mjs';
 import { SCHEMA as MODERATION_SCHEMA, requestFingerprint, recordUsageOnce, recordEvent, appendDispute, reconcileUsage, listRegister, decisionForError } from './moderation-register.mjs';
 import { TASK_SCHEMA, bindTaskStore, getTask, listTasks, dueTasks, openTaskForJob, earliestOpenWake, setDisposition, recordIntegrity, markUnrecoverable, markFailed } from './provider-tasks.mjs';
 import { PREBUILT, PREBUILT_VERSION, refPlan, prebuiltScene, normalizePrebuilt } from './prebuilt-canon.mjs';
@@ -77,6 +78,7 @@ export class UserState extends DurableObject {
       'CREATE TABLE IF NOT EXISTS quotes(id TEXT PRIMARY KEY, bind TEXT NOT NULL, amount INTEGER NOT NULL, state TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at INTEGER)'
     ]) this.sql.exec(s);
     for (const s of MODERATION_SCHEMA) this.sql.exec(s);   // append-only moderation register (owner-only; see moderation-register.mjs)
+    for (const s of EXEC_SCHEMA) this.sql.exec(s);         // planned multi-stage render jobs (render-exec.mjs); unused by single-pass jobs
     for (const s of TASK_SCHEMA) this.sql.exec(s);         // durable provider-task records (Runware only; see provider-tasks.mjs)
   }
 
@@ -701,7 +703,7 @@ export class UserState extends DurableObject {
       // Runware calls that already produced a billed or estimated usage row keep that cost on the ledger; everything else is cancelled as before.
       const booked = this.one("SELECT SUM(usd) usd, MAX(estimated) est, COUNT(*) n FROM usage WHERE job_id IN (SELECT id FROM jobs WHERE ledger_id=?)", j.ledger_id);
       const runware = this.one("SELECT 1 x FROM provider_tasks WHERE job_id IN (SELECT id FROM jobs WHERE ledger_id=?) LIMIT 1", j.ledger_id);
-      try { if (runware && booked?.n) await this.ledger.settle(j.ledger_id, booked.usd, !!booked.est); else await this.ledger.cancel(j.ledger_id); } catch { /* ignore */ }
+      try { if ((runware || isPlannedJob(this.regDb, j.id)) && booked?.n) await this.ledger.settle(j.ledger_id, booked.usd, !!booked.est); else await this.ledger.cancel(j.ledger_id); } catch { /* ignore */ }
     }
   }
 
@@ -859,6 +861,52 @@ export class UserState extends DurableObject {
   }
 
   /**
+   * Runs (or resumes) a planned multi-stage render job through the executor. params.renderRequest is the planner request; params.stageRequests[i]
+   * is { prompt, surface?, size?, maskUploadId? } for stage i. The plan is computed once and stored; every stage is re-authorized when it runs.
+   * No route creates such a job yet; the executor and this adapter are verified with local mocks only.
+   */
+  async renderPlannedJob(jobId, p) {
+    const self = this, cfg = this.cfg, now = () => Date.now();
+    const adultAuthorized = eligibleForLowModeration(this.env, this.meta('email'));
+    const ctx = { devMock: this.devMock, adultAuthorized };
+    const finish = (r) => {
+      if (r.status === 'complete') { if (r.result) this.run("UPDATE jobs SET state='complete',result=?,updated_at=? WHERE id=?", JSON.stringify(r.result), now(), jobId); }
+      else if (r.status === 'terminated') this.run("UPDATE jobs SET state='failed',failure=?,updated_at=? WHERE id=? AND state!='complete'", r.code ?? 'RENDER_TERMINATED', now(), jobId);
+      return { parked: r.status === 'parked' };
+    };
+    try {
+      await planAndStart(this.regDb, { jobId, env: this.env, request: p.renderRequest, context: ctx });
+      return finish(await runRenderJob(this.regDb, jobId, {
+        env: this.env, ctx, factories: { openai: createOpenAIImageAdapter, runware: createRunwareImageAdapter }, quality: cfg.quality, size: cfg.size, moderationMode: p.moderationMode,
+        runwareOptions: this.devMock ? runwareTestKnobs(this.env) : {}, estimateUsd: cfg.estUsdPerCall,
+        openaiCost: (r) => { const usd = Number.isFinite(r.costUsd) ? r.costUsd : costFromUsage(r.usage, cfg.rates); return { usd: usd ?? cfg.estUsdPerCall, estimated: usd === null }; },
+        taskStoreFor: ({ taskKey, jobId: j }) => bindTaskStore(self.regDb, { taskKey, jobId: j }),
+        generationEnabled: () => cfg.generationEnabled !== false,
+        buildArgs: async ({ stage }) => {
+          const sr = p.stageRequests?.[stage.index] ?? {};
+          const mask = sr.maskUploadId ? (() => { const u = self.one('SELECT blob_id FROM uploads WHERE id=?', sr.maskUploadId); const b = u && self.getBlob(u.blob_id); return b ? { bytes: b.bytes, mime: b.mime } : null; })() : null;
+          if (stage.usesMask && !mask) throw new Error('MASK_UNAVAILABLE');
+          return { prompt: sr.prompt, surface: sr.surface ?? 'sfw', ...(sr.size ? { size: sr.size } : {}), ...(mask ? { mask } : {}) };
+        },
+        blobs: { put: async (bytes, mime) => self.putBlob(bytes, mime), get: async (id) => self.getBlob(id), del: async (id) => self.delBlob(id) },
+        screen: async ({ bytes }) => (sniffImage(new Uint8Array(bytes)) !== 'image/png' ? { approved: false } : screenOutput({ bytes }, self.env)),
+        deliver: async ({ bytes, mime, stage, sha256 }) => {
+          const dup = self.q('SELECT id,meta FROM images WHERE job_id=?', jobId).find((r) => { try { return JSON.parse(r.meta).sha256 === sha256; } catch { return false; } });
+          if (dup) return { imageId: dup.id };   // a resumed job must not store the same final image twice
+          const id = rid(), blobId = self.putBlob(bytes, mime);
+          self.run('INSERT INTO images(id,job_id,kind,blob_id,meta,accepted,created_at) VALUES(?,?,?,?,?,0,?)', id, jobId, p.kind ?? 'planned', blobId, JSON.stringify({ model: stage.modelId, provider: stage.provider, sha256, planned: true }), now());
+          return { imageId: id };
+        },
+        now
+      }));
+    } catch (e) {   // anything unexpected: record it, end the job, never retry automatically (a retry could be a second charge)
+      this.logFailure(jobId, { code: 'RENDER_EXECUTOR_ERROR', diagnostic: e?.message });
+      this.run("UPDATE jobs SET state='failed',failure='RENDER_EXECUTOR_ERROR',updated_at=? WHERE id=? AND state!='complete'", now(), jobId);
+      return { parked: false };
+    }
+  }
+
+  /**
    * Runs one queued job. A Telō "package" (first onboarding image) is two provider calls under ONE allotment unit:
    * the full-length image, then a face close-up built from it. If either half fails the whole unit is refunded and
    * both images are discarded. A single-image redo ('full' or 'face') or an avatar/prebuilt job is one call, one unit.
@@ -870,7 +918,10 @@ export class UserState extends DurableObject {
     const ids = [jobId];
     let faceFailure = null, fullOk = false;
     // A package parent whose full-length half already finished before an interruption resumes at its face half (the full image is not regenerated).
-    if (!(isPackage && job.result)) {
+    if (p.renderRequest) {   // planned multi-stage job (render-exec.mjs). Jobs without renderRequest never take this branch: single-pass rendering is unchanged.
+      const rp = await this.renderPlannedJob(jobId, p);
+      if (rp.parked) return this.scheduleWake();
+    } else if (!(isPackage && job.result)) {
       const rp = await this.renderPart(jobId);
       if (rp.parked) return this.scheduleWake();   // provider task still running: leave the job working, keep the hold and the ledger reservation
     }

@@ -22,7 +22,7 @@
  *  - Runware may NOT serve the sfw pathway until a real output screener is registered and selected (safety.mjs OUTPUT_SCREENERS).
  */
 import { outputScreeningActive } from './safety.mjs';
-import { RUNWARE_DEFAULT_MODEL_ID, isActive, isExcludedId } from './render-registry.mjs';
+import { RUNWARE_DEFAULT_MODEL_ID, isActive, isExcludedId, getEntry, statusOf, qualifiedFor } from './render-registry.mjs';
 
 export const PATHWAYS = Object.freeze(['sfw', 'lowmod']);
 export const PROVIDERS = Object.freeze(['openai', 'runware']);
@@ -127,4 +127,41 @@ export function selectRenderer(env, args, { factories, devMock = false, openaiMo
     return result;
   };
   return { pathway, provider, render, call };
+}
+
+/**
+ * EXECUTION-time authorization of one planned stage. The planner authorized the stage when the job was planned; nothing carries over
+ * from that moment. Before every stage actually runs, this re-checks, with the current environment: the stage's own provider gates on
+ * the job's pathway, and that the stage's model is still ACTIVE in the render registry and qualified for the stage's role (so a model
+ * deactivated, or a gate closed, between planning and execution stops the job). Never falls back to another model or provider.
+ */
+export function authorizeStage(env, { stage, pathway, hasMask = false, devMock = false, adultAuthorized = false, screeningActive = outputScreeningActive(env) }) {
+  if (!stage || !stage.modelId || !stage.provider) throw new ImagePathError('IMAGE_PATH_STAGE_INVALID', pathway);
+  const entry = getEntry(stage.modelId);
+  if (!entry || entry.provider !== stage.provider) throw new ImagePathError('IMAGE_PATH_MODEL_NOT_ACTIVE', pathway);
+  if (isExcludedId(stage.modelId) || statusOf(entry) === 'excluded') throw new ImagePathError('IMAGE_PATH_MODEL_EXCLUDED', pathway);
+  if (!isActive(stage.modelId) || !qualifiedFor(entry, stage.role)) throw new ImagePathError('IMAGE_PATH_MODEL_NOT_ACTIVE', pathway);
+  if (hasMask && !(entry.caps.mask.supported === true && entry.caps.mask.verified === true)) throw new ImagePathError('IMAGE_PATH_MASK_UNSUPPORTED', pathway);
+  if (!stageProvidersFor(env, pathway).includes(stage.provider)) throw new ImagePathError('IMAGE_PATH_PROVIDER_NOT_AUTHORIZED', pathway);
+  resolveProviderGates(env, { provider: stage.provider, pathway, hasMask, devMock, adultAuthorized, screeningActive });
+  return { entry, pathway, provider: stage.provider };
+}
+
+/** Build the renderer for an already-authorized stage: the stage's own provider and model, nothing inferred from the pathway default. */
+export function buildStageRenderer(env, stage, { factories, devMock = false, quality, size, moderationMode, runwareOptions = {} }) {
+  const allowLowModeration = env.ECHO_LOW_MODERATION !== 'false';
+  const entry = getEntry(stage.modelId);
+  const render = stage.provider === 'runware'
+    ? factories.runware({ apiKey: env.RUNWARE_API_KEY, allowLowModeration, model: entry.modelRef, ...runwareOptions, ...(devMock && env.RUNWARE_API_BASE ? { apiRoot: env.RUNWARE_API_BASE } : {}) })
+    : factories.openai({ apiKey: env.OPENAI_API_KEY || (devMock ? 'mock-key' : undefined), model: entry.modelRef, allowLowModeration, ...(devMock ? { apiRoot: env.OPENAI_API_BASE } : {}) });
+  return async (a) => {
+    const result = await render({ ...a, quality, size: a.size || size, moderationMode });
+    if (stage.provider === 'runware' && result?.providerNsfwFlag === true) {   // same rule as selectRenderer: generated and billed, then withheld
+      const e = new Error('IMAGE_PROVIDER_CONTENT_FLAGGED');
+      const known = Number.isFinite(result.costUsd);
+      e.runware = { taskUUID: result.taskUUID ?? null, model: result.model ?? null, providerCode: null, costKind: known ? 'billed' : 'unknown', costUsd: known ? result.costUsd : null };
+      throw e;
+    }
+    return result;
+  };
 }
