@@ -88,3 +88,18 @@ export function listRegister(db) {
       currentStatus: history.length ? history.at(-1).status : 'none', disputeHistory: history };
   });
 }
+
+/**
+ * Replace ONE estimated usage row with the provider's real price (e.g. read from Runware's usage report). SET, never add:
+ * the row id is job+task, so the real figure takes the estimate's place and the job total cannot count the call twice.
+ * A row that already holds a real charge is never changed. Returns the job's new total and whether any estimate remains.
+ */
+export function reconcileUsage(db, { jobId, taskUUID, usd }) {
+  if (!Number.isFinite(usd) || usd < 0) throw new Error('FIELD_INVALID');
+  const row = db.one('SELECT id,estimated FROM usage WHERE id=?', `rw:${jobId}:${taskUUID}`);
+  if (!row) throw new Error('NOT_FOUND');
+  if (row.estimated !== 1) throw new Error('ALREADY_ACTUAL');
+  db.run('UPDATE usage SET usd=?,estimated=0 WHERE id=? AND estimated=1', usd, row.id);
+  const t = db.one('SELECT SUM(usd) usd, MAX(estimated) est FROM usage WHERE job_id=?', jobId);
+  return { jobUsd: t.usd, stillEstimated: t.est === 1 };
+}

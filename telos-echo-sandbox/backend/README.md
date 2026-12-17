@@ -71,3 +71,5 @@ The Worker also verifies the Access token itself (signature, team, and the stagi
   Unknown is booked at `EST_USD_PER_CALL` and marked estimated, never as zero. One usage row per provider call (id = job + task id), so replays cannot double count.
 - Runware may not serve the SFW pathway until a real output screener is registered in `src/safety.mjs` (`OUTPUT_SCREENERS`, currently empty) and selected with
   `OUTPUT_SCREENING_PROVIDER`; otherwise the job fails with `IMAGE_PATH_RUNWARE_SFW_SCREENING_REQUIRED`. The OpenAI SFW pipeline is unchanged.
+- Reconciling an estimate: `POST /api/_admin/user/<email>/reconcile` with `{jobId, taskUUID, usd}` replaces an ESTIMATED call's figure with the real price. It sets, never adds;
+  a call that already holds a real charge, or a repeat, is refused with 409 `ALREADY_ACTUAL`. Estimated rows stay flagged `estimated=1` (usage and ledger) until reconciled.

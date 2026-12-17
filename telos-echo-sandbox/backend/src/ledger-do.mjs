@@ -46,6 +46,14 @@ export class Ledger extends DurableObject {
     this.sql.exec("UPDATE spend SET actual_usd=?,estimated=?,state='settled' WHERE id=? AND state='reserved'", usd, estimated ? 1 : 0, id);
     return { ok: true };
   }
+  /**
+   * RPC. Replace an ESTIMATED settlement with the real figure. Only touches rows that are settled AND still estimated, and it SETS the
+   * amount (never adds), so repeating the call or racing it cannot count the charge twice. Real (non-estimated) rows are never changed.
+   */
+  async reconcile(id, usd, stillEstimated) {
+    const r = this.sql.exec("UPDATE spend SET actual_usd=?,estimated=? WHERE id=? AND state='settled' AND estimated=1", usd, stillEstimated ? 1 : 0, id);
+    return { ok: true, changed: r.rowsWritten > 0 };
+  }
   /** RPC. The provider was never charged (failed before or at the provider with no usage): drop the reservation. */
   async cancel(id) {
     this.sql.exec("UPDATE spend SET state='cancelled' WHERE id=? AND state='reserved'", id);

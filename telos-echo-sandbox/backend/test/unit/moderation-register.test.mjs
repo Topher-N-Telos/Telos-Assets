@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { SCHEMA, requestFingerprint, recordUsageOnce, recordEvent, appendDispute, listRegister, decisionForError, DECISIONS } from '../../src/moderation-register.mjs';
+import { SCHEMA, requestFingerprint, reconcileUsage, recordUsageOnce, recordEvent, appendDispute, listRegister, decisionForError, DECISIONS } from '../../src/moderation-register.mjs';
 import { resolveImagePath, selectRenderer, ImagePathError } from '../../src/image-paths.mjs';
 import { createRunwareImageAdapter, failureCostKind } from '../../../src/runware-image-api.mjs';
 import { outputScreeningActive } from '../../src/safety.mjs';
@@ -126,4 +126,22 @@ test('SFW activation of Runware requires real output screening; OpenAI SFW and t
   assert.equal(resolveImagePath({ OPENAI_API_KEY: 'o', RUNWARE_API_KEY: 'r', LOWMOD_IMAGE_PROVIDER: 'runware', RUNWARE_ADULT_PATH_AUTHORIZED: 'true' }, { pathway: 'lowmod', adultAuthorized: true }).provider, 'runware');
   const toml = readFileSync(new URL('../../wrangler.toml', import.meta.url), 'utf8');
   assert.ok(!/OUTPUT_SCREENING_PROVIDER/.test(toml) && /\[env\.staging\.vars\][\s\S]*SFW_IMAGE_PROVIDER = "openai"/.test(toml));
+});
+
+test('reconcile: an estimate is replaced (set, not added) by the real price; a real charge is never touched; repeating changes nothing', () => {
+  const db = mkdb(); const row = (id) => db.one('SELECT usd,estimated FROM usage WHERE id=?', id);
+  recordUsageOnce(db, { jobId: 'j', taskUUID: 'real', costKind: 'billed', costUsd: 0.02, estimateUsd: 0.05 });
+  recordUsageOnce(db, { jobId: 'j', taskUUID: 'est', costKind: 'unknown', costUsd: null, estimateUsd: 0.05 });
+  assert.equal(db.one('SELECT SUM(usd) s FROM usage').s, 0.07);                                // 0.02 actual + 0.05 estimate
+  assert.deepEqual(reconcileUsage(db, { jobId: 'j', taskUUID: 'est', usd: 0.03 }), { jobUsd: 0.05, stillEstimated: false });
+  assert.deepEqual({ ...row('rw:j:est') }, { usd: 0.03, estimated: 0 });                       // replaced, not 0.05 + 0.03
+  assert.equal(db.one('SELECT COUNT(*) n FROM usage').n, 2);
+  assert.throws(() => reconcileUsage(db, { jobId: 'j', taskUUID: 'est', usd: 0.03 }), /ALREADY_ACTUAL/);   // second call is refused, total unchanged
+  assert.throws(() => reconcileUsage(db, { jobId: 'j', taskUUID: 'real', usd: 0.5 }), /ALREADY_ACTUAL/);   // real charges are immutable
+  assert.throws(() => reconcileUsage(db, { jobId: 'j', taskUUID: 'none', usd: 0.01 }), /NOT_FOUND/);
+  assert.throws(() => reconcileUsage(db, { jobId: 'j', taskUUID: 'est', usd: -1 }), /FIELD_INVALID/);
+  assert.equal(db.one('SELECT SUM(usd) s FROM usage').s, 0.05);
+  // a later replay of the original failed call must not re-add the estimate
+  recordUsageOnce(db, { jobId: 'j', taskUUID: 'est', costKind: 'unknown', costUsd: null, estimateUsd: 0.05 });
+  assert.equal(db.one('SELECT SUM(usd) s FROM usage').s, 0.05);
 });

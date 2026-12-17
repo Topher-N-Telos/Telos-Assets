@@ -11,7 +11,7 @@ import { createRunwareImageAdapter, RUNWARE_DEFAULT_MODEL } from '../../src/runw
 import { selectRenderer, resolveImagePath, pathwayFor, ImagePathError } from './image-paths.mjs';
 import { ApiError, parseConfig, costFromUsage, dayKey, containsMinorSignal, sniffImage, firstNumber, normalizeOnboarding, KINDS, isKind, baseKind } from './common.mjs';
 import { screenUpload, screenOutput } from './safety.mjs';
-import { SCHEMA as MODERATION_SCHEMA, requestFingerprint, recordUsageOnce, recordEvent, appendDispute, listRegister, decisionForError } from './moderation-register.mjs';
+import { SCHEMA as MODERATION_SCHEMA, requestFingerprint, recordUsageOnce, recordEvent, appendDispute, reconcileUsage, listRegister, decisionForError } from './moderation-register.mjs';
 import { PREBUILT, PREBUILT_VERSION, refPlan, prebuiltScene, normalizePrebuilt } from './prebuilt-canon.mjs';
 import { STYLES, WORLD_IDS, WORLD_VISUAL, worldCanon, SUB_WORLDS, MARIS_DEEP_SPECIES, COLLAGE_COUNTS, COLLAGE_ROWS, MAX_ECHO_REFS, QUOTE_TTL_MS, skolPrices, priceFor, normalizeFormat, normalizeEcho, sizeFor, echoDirection, styleId, eligibleForLowModeration } from './echo.mjs';
 
@@ -149,6 +149,18 @@ export class UserState extends DurableObject {
       if (b === 'overview' && m === 'GET') return json({ email: this.meta('email'), ...this.me() });
       // Moderation register: READ the history, or APPEND a dispute entry. Neither changes any job, image, allotment or provider decision.
       if (b === 'moderation' && m === 'GET') return json({ email: this.meta('email'), events: listRegister(this.regDb) });
+      if (b === 'reconcile' && m === 'POST') {   // owner supplies the provider's real price for an ESTIMATED call; replaces the estimate (never adds)
+        const j = await this.body(request);
+        const job = this.one('SELECT ledger_id FROM jobs WHERE id=?', String(j.jobId ?? ''));
+        if (!job) throw new ApiError(404, 'NOT_FOUND');
+        let r;
+        try { r = reconcileUsage(this.regDb, { jobId: String(j.jobId), taskUUID: String(j.taskUUID ?? ''), usd: Number(j.usd) }); }
+        catch (e) { throw new ApiError(e.message === 'NOT_FOUND' ? 404 : e.message === 'ALREADY_ACTUAL' ? 409 : 400, e.message); }
+        // one ledger reservation can cover several jobs (a Telō package's face half shares it), so total across all of them
+        const t = this.one('SELECT SUM(usd) usd, MAX(estimated) est FROM usage WHERE job_id IN (SELECT id FROM jobs WHERE ledger_id=?)', job.ledger_id);
+        const l = await this.ledger.reconcile(job.ledger_id, t.usd, t.est === 1);
+        return json({ ok: true, ledgerUsd: t.usd, stillEstimated: t.est === 1, ledgerChanged: l.changed });
+      }
       if (b === 'dispute' && m === 'POST') {
         const j = await this.body(request);
         try { return json({ ok: true, ...appendDispute(this.regDb, { eventId: String(j.eventId ?? ''), status: j.status, note: j.note ?? '' }) }); }
