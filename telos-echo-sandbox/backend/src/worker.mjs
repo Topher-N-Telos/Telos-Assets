@@ -5,6 +5,7 @@
  * `/` serves the Telōs app (public/telos.html via the ASSETS binding); `/test` serves the small image test harness.
  */
 import { authenticate, AuthError } from './auth.mjs';
+import { runwareCheck } from './runware-check.mjs';
 import { PREBUILT, allRefFiles } from './prebuilt-canon.mjs';
 import { relayClaude } from './claude-relay.mjs';
 import html from '../ui/index.html';
@@ -103,6 +104,7 @@ export default {
       if (!who.isOwner) return err(403, 'OWNER_ONLY');
       const m = request.method, sub = parts[2];
       if (sub === 'summary' && m === 'GET') return ok(await ledger.summary());
+      if (sub === 'runware' && parts[3] === 'check' && m === 'GET') { const r = await runwareCheck(env); return ok_status(r.status, r.body); }
       if (sub === 'pause' && m === 'POST') { const j = await request.json().catch(() => ({})); return ok(await ledger.setPaused(j.paused === true)); }
       // per-user admin actions: /api/_admin/user/<email>/<action>
       if (sub === 'user' && parts[3]) {

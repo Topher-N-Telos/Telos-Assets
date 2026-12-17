@@ -85,6 +85,7 @@ new_sqlite_classes = ["UserState", "Ledger"]
 
 [env.staging.vars]
 GENERATION_ENABLED = "false"
+RUNWARE_CHECK_ENABLED = "true"
 SFW_IMAGE_PROVIDER = "openai"
 LOWMOD_IMAGE_PROVIDER = "runware"
 MAX_CALLS_PER_DAY_USER = "1"

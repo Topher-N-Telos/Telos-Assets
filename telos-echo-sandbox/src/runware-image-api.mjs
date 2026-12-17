@@ -36,10 +36,27 @@ function parseSize(size) {
   return { width, height };
 }
 
-function providerError(status, diagnostic) {
-  const e = new Error(`IMAGE_PROVIDER_HTTP_${status}`);
+/**
+ * Runware error codes (documented at runware.ai/docs/models-api/content-safety and /docs/platform/authentication) mapped to distinct,
+ * non-retryable outcomes so a content refusal is never confused with an outage, a bad key, or a flagged-but-delivered result:
+ *   invalidApiKey                          -> IMAGE_PROVIDER_AUTH_FAILED
+ *   rejectedContent / sensitiveContentDetected -> IMAGE_PROVIDER_REQUEST_BLOCKED  (Runware's own pre-generation check)
+ *   invalidProviderContent                 -> IMAGE_PROVIDER_REFUSED_CONTENT      (the underlying model provider refused)
+ * Anything else stays IMAGE_PROVIDER_HTTP_<status>. Refusals are never retried and never reworded.
+ */
+export function classifyRunwareError(errors, status) {
+  const code = String(Array.isArray(errors) ? errors[0]?.code ?? '' : '');
+  if (code === 'invalidApiKey') return 'IMAGE_PROVIDER_AUTH_FAILED';
+  if (code === 'rejectedContent' || code === 'sensitiveContentDetected') return 'IMAGE_PROVIDER_REQUEST_BLOCKED';
+  if (code === 'invalidProviderContent') return 'IMAGE_PROVIDER_REFUSED_CONTENT';
+  return `IMAGE_PROVIDER_HTTP_${status}`;
+}
+
+function providerError(status, diagnostic, errors) {
+  const label = classifyRunwareError(errors, status);
+  const e = new Error(label);
   e.status = status;
-  e.retryable = status === 429 || status >= 500;
+  e.retryable = label.startsWith('IMAGE_PROVIDER_HTTP_') && (status === 429 || status >= 500);
   e.providerDiagnostic = String(diagnostic ?? '').slice(0, 700);   // private server logs only, never shown to users
   return e;
 }
@@ -107,10 +124,11 @@ export function createRunwareImageAdapter({
       signal: AbortSignal.timeout(timeoutMs)
     });
     const text = await response.text().catch(() => '');
-    if (!response.ok) throw providerError(response.status, text);   // never return raw provider errors/prompts to end users
-    let payload;
-    try { payload = JSON.parse(text); } catch { throw providerError(502, 'non-JSON body'); }
-    if (Array.isArray(payload?.errors) && payload.errors.length) throw providerError(Number(payload.errors[0]?.status) || 400, JSON.stringify(payload.errors));
+    let payload = null;
+    try { payload = JSON.parse(text); } catch { /* handled below */ }
+    if (!response.ok) throw providerError(response.status, text, payload?.errors);   // never return raw provider errors/prompts to end users
+    if (!payload) throw providerError(502, 'non-JSON body');
+    if (Array.isArray(payload?.errors) && payload.errors.length) throw providerError(Number(payload.errors[0]?.status) || 400, JSON.stringify(payload.errors), payload.errors);
     const item = Array.isArray(payload?.data) ? payload.data.find((d) => d?.taskUUID === task.taskUUID) ?? payload.data[0] : null;
     const bytes = bytesFromItem(item);
     if (!bytes || !bytes.length) throw new Error('IMAGE_PROVIDER_EMPTY_RESULT');
