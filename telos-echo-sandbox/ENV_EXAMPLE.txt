@@ -16,3 +16,11 @@ TELOS_IMAGE_SEND_SAFETY_IDENTIFIER=false
 # Backend must source trusted sessions, authenticated storage, an age-verification provider,
 # policy services, a transaction-safe wallet, and a durable background job queue.
 # Still to define by the owner: per-user daily cap, global spend cap.
+
+# --- Runware (optional second image provider; backend/ Worker, branch runware-provider) ---
+# Secret, server side only: `wrangler secret put RUNWARE_API_KEY` or Cloudflare dashboard > Workers > telos-echo-api > Settings > Variables and Secrets (type Secret).
+# Never paste it into chat, source files, wrangler.toml, or the app bundle.
+RUNWARE_API_KEY=replace_with_server_secret
+# Plain settings (in wrangler.toml), one per pathway: openai (default) or runware. Production stays openai; staging points LOWMOD at runware.
+SFW_IMAGE_PROVIDER=openai
+LOWMOD_IMAGE_PROVIDER=openai

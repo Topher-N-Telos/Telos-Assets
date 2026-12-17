@@ -1,0 +1,95 @@
+/**
+ * Rendering pathways. Each pathway has its OWN provider setting, so enabling one can never change another.
+ *
+ *   sfw     every render that is not low-moderation          SFW_IMAGE_PROVIDER      (default: openai)
+ *   lowmod  renders that run with low moderation             LOWMOD_IMAGE_PROVIDER   (default: openai)
+ *
+ * A pathway is chosen from server-side facts only (trusted surface, the per-user moderation mode snapshotted on the job,
+ * the deployment switch ECHO_LOW_MODERATION); nothing the browser sends can move a job to another pathway.
+ *
+ * Rules (each one is tested in test/unit/image-paths.test.mjs):
+ *  - Unset means OpenAI, exactly the pre-Runware behavior. Only the literal values "openai" and "runware" are accepted.
+ *  - There is NO fallback between providers. A pathway pointed at Runware that cannot run (missing key, masked edit,
+ *    bad value) throws a coded error; the job fails, the allotment hold is released, and nothing is sent to OpenAI.
+ *  - A pathway pointed at OpenAI never touches the Runware adapter or key, and vice versa.
+ *  - lowmod -> runware additionally needs TWO separate adult authorizations, not just a low-moderation setting:
+ *      1. deployment: RUNWARE_ADULT_PATH_AUTHORIZED === 'true' (owner sets it only after Runware confirms its moderation review
+ *         workflow and the adult experience is authorized; absent = denied), and
+ *      2. per user: the job's server-side `adultAuthorized` snapshot (adult-beta allowlist at admission; to be replaced by the
+ *         real age-verification result when that exists).
+ *    Either one missing is an explicit error; nothing is rendered and nothing is sent to another provider.
+ *  - Runware output flagged NSFW by the provider is rejected on the sfw pathway.
+ *  - Runware may NOT serve the sfw pathway until a real output screener is registered and selected (safety.mjs OUTPUT_SCREENERS).
+ */
+import { outputScreeningActive } from './safety.mjs';
+
+export const PATHWAYS = Object.freeze(['sfw', 'lowmod']);
+export const PROVIDERS = Object.freeze(['openai', 'runware']);
+export const PATHWAY_VAR = Object.freeze({ sfw: 'SFW_IMAGE_PROVIDER', lowmod: 'LOWMOD_IMAGE_PROVIDER' });
+
+export class ImagePathError extends Error {
+  constructor(code, pathway) { super(code); this.code = code; this.pathway = pathway; }
+}
+
+/** Same condition the adapters use to decide that moderation is 'low' (so the pathway matches what is actually sent). */
+export function pathwayFor({ surface, moderationMode, allowLowModeration }) {
+  return allowLowModeration === true && (surface === 'adult' || moderationMode === 'low') ? 'lowmod' : 'sfw';
+}
+
+export function providerFor(env, pathway) {
+  if (!PATHWAYS.includes(pathway)) throw new ImagePathError('IMAGE_PATH_UNKNOWN', pathway);
+  const raw = env?.[PATHWAY_VAR[pathway]];
+  if (raw === undefined || raw === null || raw === '') return 'openai';
+  if (!PROVIDERS.includes(raw)) throw new ImagePathError('IMAGE_PATH_PROVIDER_INVALID', pathway);
+  return raw;
+}
+
+/** Everything that can be known before any provider is called. Throws ImagePathError; never falls back. */
+export function resolveImagePath(env, { pathway, hasMask = false, devMock = false, adultAuthorized = false, screeningActive = outputScreeningActive(env) }) {
+  const provider = providerFor(env, pathway);
+  if (provider === 'runware') {
+    if (!env.RUNWARE_API_KEY) throw new ImagePathError('IMAGE_PATH_RUNWARE_KEY_MISSING', pathway);
+    if (hasMask) throw new ImagePathError('IMAGE_PATH_RUNWARE_MASK_UNSUPPORTED', pathway);
+    if (pathway === 'sfw' && screeningActive !== true) throw new ImagePathError('IMAGE_PATH_RUNWARE_SFW_SCREENING_REQUIRED', pathway);
+    if (pathway === 'lowmod') {
+      if (env.RUNWARE_ADULT_PATH_AUTHORIZED !== 'true') throw new ImagePathError('IMAGE_PATH_RUNWARE_ADULT_NOT_AUTHORIZED', pathway);
+      if (adultAuthorized !== true) throw new ImagePathError('IMAGE_PATH_USER_ADULT_NOT_AUTHORIZED', pathway);
+    }
+  } else if (!env.OPENAI_API_KEY && !devMock) {
+    throw new ImagePathError('OPENAI_KEY_MISSING', pathway);
+  }
+  return { pathway, provider };
+}
+
+/**
+ * Build the renderer for one call. `factories` = { openai(opts), runware(opts) } (the real adapter constructors in production,
+ * fakes in tests). Only the chosen provider's factory is ever invoked.
+ */
+export function selectRenderer(env, args, { factories, devMock = false, openaiModel, quality, size, moderationMode, adultAuthorized = false, screeningActive = outputScreeningActive(env), runwareOptions = {} }) {
+  const allowLowModeration = env.ECHO_LOW_MODERATION !== 'false';
+  const pathway = pathwayFor({ surface: args.surface, moderationMode, allowLowModeration });
+  const { provider } = resolveImagePath(env, { pathway, hasMask: !!args.mask, devMock, adultAuthorized, screeningActive });
+  const render = provider === 'runware'
+    ? factories.runware({
+        apiKey: env.RUNWARE_API_KEY, allowLowModeration,
+        ...(env.RUNWARE_MODEL ? { model: env.RUNWARE_MODEL } : {}),
+        ...runwareOptions,   // durable task store + timing knobs; never reaches the OpenAI factory
+        ...(devMock && env.RUNWARE_API_BASE ? { apiRoot: env.RUNWARE_API_BASE } : {})
+      })
+    : factories.openai({
+        apiKey: env.OPENAI_API_KEY || (devMock ? 'mock-key' : undefined), model: openaiModel, allowLowModeration,
+        ...(devMock ? { apiRoot: env.OPENAI_API_BASE } : {})
+      });
+  const call = async (a) => {
+    const result = await render({ ...a, quality, size: a.size || size, moderationMode });
+    if (provider === 'runware' && pathway === 'sfw' && result?.providerNsfwFlag === true) {
+      // The output was generated and billed, then withheld. Carry the price (or its absence) so the ledger can book it; bytes are dropped here.
+      const e = new Error('IMAGE_PROVIDER_CONTENT_FLAGGED');
+      const known = Number.isFinite(result.costUsd);
+      e.runware = { taskUUID: result.taskUUID ?? null, model: result.model ?? null, providerCode: null, costKind: known ? 'billed' : 'unknown', costUsd: known ? result.costUsd : null };
+      throw e;
+    }
+    return result;
+  };
+  return { pathway, provider, render, call };
+}

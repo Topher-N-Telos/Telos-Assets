@@ -1,1 +1,8 @@
 .wrangler/
+node_modules/
+# Local secrets: never commit. RUNWARE_API_KEY / OPENAI_API_KEY live only in Cloudflare secrets or this git-ignored file.
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+.env
+.env.*
