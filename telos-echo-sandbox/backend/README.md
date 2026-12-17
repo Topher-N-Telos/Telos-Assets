@@ -39,7 +39,24 @@ Image calls go through `src/image-paths.mjs`. There are two independent pathways
 
 `wrangler.toml` defines `[env.staging]`: a separate Worker `telos-echo-api-staging` with its own Durable Objects (its own data and ledger), its own secrets, `GENERATION_ENABLED=false` (nothing can call a provider until the owner turns it on), 1 call per user per day, and the `lowmod` pathway on Runware. The production Worker is not touched by it.
 
-1. Deploy once: `npx wrangler deploy --env staging` (creates the Worker; it is inert and locked behind login until step 3).
-2. Cloudflare dashboard > Workers & Pages > `telos-echo-api-staging` > Settings > Variables and Secrets > Add, type **Secret**: `RUNWARE_API_KEY` (development key), plus `OWNER_EMAIL`, `ALLOWED_EMAILS` (owner only), `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`.
-3. Zero Trust > Access > Applications: add a separate self-hosted application for the staging URL (email one-time PIN, owner email only); copy its AUD tag into `ACCESS_AUD`.
-4. Only after the owner approves a test: set `GENERATION_ENABLED` to `true` on the staging Worker (one low-quality image first).
+**Deploy from the Cloudflare dashboard (Workers Builds), staging Worker only**
+
+1. Workers & Pages > Create > Import a repository (GitHub). Repository: `Topher-N-Telos/Telos-Assets`.
+2. Project / Worker name: `telos-echo-api-staging` (must match exactly; a mismatch makes the build fail rather than touch another Worker).
+3. Production branch: `runware-provider`.
+4. Root directory: `telos-echo-sandbox/backend`.
+5. Build command: leave empty. Deploy command: `npx wrangler deploy --env staging`.
+6. After creating it: Settings > Build > Branch control > turn OFF "Enable Preview Builds" for this Worker.
+7. Do not change anything on the existing `telos-echo-api` Worker (its production branch stays `main`, its deploy command stays `npx wrangler deploy`).
+
+**Then, before anything is enabled (in this order)**
+
+1. Settings > Domains & Routes > workers.dev > Enable Cloudflare Access; Manage Cloudflare Access: allow only the owner email.
+2. Zero Trust > Access > Applications > that application: copy the Application Audience (AUD) tag.
+3. On `telos-echo-api-staging` > Settings > Variables and Secrets, add as **Secret**: `ACCESS_AUD` (that tag), `ACCESS_TEAM_DOMAIN` (`<your-team>.cloudflareaccess.com`), `OWNER_EMAIL`, `ALLOWED_EMAILS` (owner only), and `RUNWARE_API_KEY` (development key).
+4. Open the staging URL and confirm you must sign in; the app should load only after email-code login.
+5. Leave `GENERATION_ENABLED` = `false` and do NOT set `RUNWARE_ADULT_PATH_AUTHORIZED` until the owner explicitly authorizes a test.
+
+The Worker also verifies the Access token itself (signature, team, and the staging AUD) and refuses every request with 503 `AUTH_NOT_CONFIGURED` until the Access secrets exist, so it is closed even if the Access application is missing.
+
+**Adult experience gate.** `lowmod` on Runware needs two separate authorizations: the deployment flag `RUNWARE_ADULT_PATH_AUTHORIZED=true` (set only after Runware confirms its moderation review workflow) and the per-user adult authorization snapshotted on the job (adult-beta allowlist today; the real age-verification result later). A low-moderation setting alone never selects Runware.

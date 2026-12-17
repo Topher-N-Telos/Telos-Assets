@@ -12,6 +12,13 @@
  *  - There is NO fallback between providers. A pathway pointed at Runware that cannot run (missing key, masked edit,
  *    bad value) throws a coded error; the job fails, the allotment hold is released, and nothing is sent to OpenAI.
  *  - A pathway pointed at OpenAI never touches the Runware adapter or key, and vice versa.
+ *  - lowmod -> runware additionally needs TWO separate adult authorizations, not just a low-moderation setting:
+ *      1. deployment: RUNWARE_ADULT_PATH_AUTHORIZED === 'true' (owner sets it only after Runware confirms its moderation review
+ *         workflow and the adult experience is authorized; absent = denied), and
+ *      2. per user: the job's server-side `adultAuthorized` snapshot (adult-beta allowlist at admission; to be replaced by the
+ *         real age-verification result when that exists).
+ *    Either one missing is an explicit error; nothing is rendered and nothing is sent to another provider.
+ *  - Runware output flagged NSFW by the provider is rejected on the sfw pathway.
  */
 export const PATHWAYS = Object.freeze(['sfw', 'lowmod']);
 export const PROVIDERS = Object.freeze(['openai', 'runware']);
@@ -35,11 +42,15 @@ export function providerFor(env, pathway) {
 }
 
 /** Everything that can be known before any provider is called. Throws ImagePathError; never falls back. */
-export function resolveImagePath(env, { pathway, hasMask = false, devMock = false }) {
+export function resolveImagePath(env, { pathway, hasMask = false, devMock = false, adultAuthorized = false }) {
   const provider = providerFor(env, pathway);
   if (provider === 'runware') {
     if (!env.RUNWARE_API_KEY) throw new ImagePathError('IMAGE_PATH_RUNWARE_KEY_MISSING', pathway);
     if (hasMask) throw new ImagePathError('IMAGE_PATH_RUNWARE_MASK_UNSUPPORTED', pathway);
+    if (pathway === 'lowmod') {
+      if (env.RUNWARE_ADULT_PATH_AUTHORIZED !== 'true') throw new ImagePathError('IMAGE_PATH_RUNWARE_ADULT_NOT_AUTHORIZED', pathway);
+      if (adultAuthorized !== true) throw new ImagePathError('IMAGE_PATH_USER_ADULT_NOT_AUTHORIZED', pathway);
+    }
   } else if (!env.OPENAI_API_KEY && !devMock) {
     throw new ImagePathError('OPENAI_KEY_MISSING', pathway);
   }
@@ -50,10 +61,10 @@ export function resolveImagePath(env, { pathway, hasMask = false, devMock = fals
  * Build the renderer for one call. `factories` = { openai(opts), runware(opts) } (the real adapter constructors in production,
  * fakes in tests). Only the chosen provider's factory is ever invoked.
  */
-export function selectRenderer(env, args, { factories, devMock = false, openaiModel, quality, size, moderationMode }) {
+export function selectRenderer(env, args, { factories, devMock = false, openaiModel, quality, size, moderationMode, adultAuthorized = false }) {
   const allowLowModeration = env.ECHO_LOW_MODERATION !== 'false';
   const pathway = pathwayFor({ surface: args.surface, moderationMode, allowLowModeration });
-  const { provider } = resolveImagePath(env, { pathway, hasMask: !!args.mask, devMock });
+  const { provider } = resolveImagePath(env, { pathway, hasMask: !!args.mask, devMock, adultAuthorized });
   const render = provider === 'runware'
     ? factories.runware({
         apiKey: env.RUNWARE_API_KEY, allowLowModeration,
@@ -64,5 +75,10 @@ export function selectRenderer(env, args, { factories, devMock = false, openaiMo
         apiKey: env.OPENAI_API_KEY || (devMock ? 'mock-key' : undefined), model: openaiModel, allowLowModeration,
         ...(devMock ? { apiRoot: env.OPENAI_API_BASE } : {})
       });
-  return { pathway, provider, render, call: (a) => render({ ...a, quality, size: a.size || size, moderationMode }) };
+  const call = async (a) => {
+    const result = await render({ ...a, quality, size: a.size || size, moderationMode });
+    if (provider === 'runware' && pathway === 'sfw' && result?.providerNsfwFlag === true) throw new Error('IMAGE_PROVIDER_CONTENT_FLAGGED');
+    return result;
+  };
+  return { pathway, provider, render, call };
 }

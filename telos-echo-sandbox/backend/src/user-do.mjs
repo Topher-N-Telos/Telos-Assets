@@ -37,7 +37,7 @@ export class UserState extends DurableObject {
   assertPathReady(hasMask) {
     try {
       const pathway = pathwayFor({ surface: 'sfw', moderationMode: this.echoModeration().mode, allowLowModeration: this.env.ECHO_LOW_MODERATION !== 'false' });
-      resolveImagePath(this.env, { pathway, hasMask, devMock: this.devMock });
+      resolveImagePath(this.env, { pathway, hasMask, devMock: this.devMock, adultAuthorized: eligibleForLowModeration(this.env, this.meta('email')) });
     } catch (e) { if (e instanceof ImagePathError) throw new ApiError(503, e.code, { pathway: e.pathway }); throw e; }
   }
   get devMock() { return this.env.DEV_BYPASS_AUTH === 'true' && !!this.env.OPENAI_API_BASE; }
@@ -297,7 +297,7 @@ export class UserState extends DurableObject {
     const jobId = rid();
     try {
       this.ctx.storage.transactionSync(() => {
-        this.run("INSERT INTO jobs(id,idem,kind,hash,params,state,ledger_id,created_at,updated_at) VALUES(?,?,?,?,?,'created',?,?,?)", jobId, p.idempotencyKey, kind, hash, JSON.stringify({ ...p, moderationMode: this.echoModeration().mode }), res.id, now, now);
+        this.run("INSERT INTO jobs(id,idem,kind,hash,params,state,ledger_id,created_at,updated_at) VALUES(?,?,?,?,?,'created',?,?,?)", jobId, p.idempotencyKey, kind, hash, JSON.stringify({ ...p, moderationMode: this.echoModeration().mode, adultAuthorized: eligibleForLowModeration(this.env, this.meta('email')) }), res.id, now, now);
         this.run("INSERT INTO grants(id,kind,job_idem,state,ts) VALUES(?,?,?,'held',?)", rid(), kind, p.idempotencyKey, now);
         this.setMeta('lastSubmitAt', now);
       });
@@ -574,7 +574,7 @@ export class UserState extends DurableObject {
     if (wallet && amount > wallet.balance) throw new ApiError(402, 'INSUFFICIENT_SKOL', { balance: wallet.balance, price: amount, resetsAt: wallet.resetsAt });
     const res = await this.ledger.reserve(this.meta('email'), cfg.estUsdPerCall);   // ONE provider request, whatever the panel count
     if (!res.ok) throw new ApiError(429, res.code);
-    const jobId = rid(), params = { ...p, size: sizeFor(p), skolQuoted: amount, moderationMode: this.echoModeration().mode };
+    const jobId = rid(), params = { ...p, size: sizeFor(p), skolQuoted: amount, moderationMode: this.echoModeration().mode, adultAuthorized: eligibleForLowModeration(this.env, this.meta('email')) };
     try {
       this.ctx.storage.transactionSync(() => {
         if (this.one('SELECT state FROM quotes WHERE id=?', p.quoteId)?.state !== 'open') throw new ApiError(403, 'IMAGE_QUOTE_INVALID');
@@ -726,7 +726,7 @@ export class UserState extends DurableObject {
       logger: { error: (d) => self.logFailure(jobId, d) },
       openaiImage: async (args) => {
         // Separate pathways (src/image-paths.mjs): sfw and lowmod each pick their own provider; no cross-provider fallback.
-        const sel = selectRenderer(self.env, args, { factories: { openai: createOpenAIImageAdapter, runware: createRunwareImageAdapter }, devMock: self.devMock, openaiModel: cfg.model, quality: cfg.quality, size: cfg.size, moderationMode: p.moderationMode });
+        const sel = selectRenderer(self.env, args, { factories: { openai: createOpenAIImageAdapter, runware: createRunwareImageAdapter }, devMock: self.devMock, openaiModel: cfg.model, quality: cfg.quality, size: cfg.size, moderationMode: p.moderationMode, adultAuthorized: p.adultAuthorized === true });
         usedProvider = true;
         const result = await sel.call(args);
         // Runware returns the exact USD price per call; OpenAI returns token usage that we price from configured rates.

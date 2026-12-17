@@ -54,6 +54,8 @@ LOWMOD_IMAGE_PROVIDER = "openai"
 # can reach the production Worker, its data, or its keys. Deploy with:  npx wrangler deploy --env staging
 # Environment blocks do not inherit bindings or vars, so everything staging needs is repeated below.
 # Staging ships with generation OFF (GENERATION_ENABLED=false): no provider can be called until the owner turns it on.
+# Runware's adult path has a second lock: RUNWARE_ADULT_PATH_AUTHORIZED must be set to "true" (deliberately NOT set here) and the
+# user must carry the server-side adult authorization; otherwise lowmod renders fail with an explicit error.
 # Secrets for staging (set on telos-echo-api-staging, never here): RUNWARE_API_KEY (development key), OWNER_EMAIL, ALLOWED_EMAILS,
 # ACCESS_TEAM_DOMAIN, ACCESS_AUD (a separate Cloudflare Access application for the staging URL). No OPENAI_API_KEY is needed.
 # ---------------------------------------------------------------------------------------------------------------------------
