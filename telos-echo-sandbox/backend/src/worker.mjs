@@ -85,10 +85,10 @@ export default {
       return withSec(new Response(asset.body, { headers: { 'content-type': 'text/html; charset=utf-8' } }), { 'content-security-policy': APP_CSP, 'cache-control': 'private, no-cache' });
     }
     // Owner-only render qualification page (public/render-qual.html): starts the one qualified regional-edit job and shows original and edited side by side.
-    if (url.pathname === '/render-qual') {
+    if (url.pathname === '/render-qual' || url.pathname === '/render-editor') {
       if (request.method !== 'GET') return err(405, 'METHOD_NOT_ALLOWED');
       if (!who.isOwner) return err(403, 'OWNER_ONLY');
-      const asset = await env.ASSETS.fetch(new Request(new URL('/render-qual.html', request.url)));
+      const asset = await env.ASSETS.fetch(new Request(new URL(url.pathname === '/render-editor' ? '/render-editor.html' : '/render-qual.html', request.url)));
       if (!asset.ok) return err(404, 'NOT_FOUND');
       const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
       const csp = `default-src 'none'; img-src 'self' blob: data:; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
@@ -120,6 +120,7 @@ export default {
       // per-user admin actions: /api/_admin/user/<email>/<action>
       if (sub === 'user' && parts[3]) {
         const target = decodeURIComponent(parts[3]).toLowerCase();
+        if (parts[4] === 'regional-edit' && target !== who.email.toLowerCase()) return err(403, 'OWNER_ACCOUNT_ONLY');
         const stub = env.USER_STATE.get(env.USER_STATE.idFromName(target));
         const inner = new URL(request.url); inner.pathname = `/api/_admin/${parts.slice(4).join('/') || 'overview'}`; inner.search = url.search;
         let bodyOut = m === 'GET' ? undefined : request.body;

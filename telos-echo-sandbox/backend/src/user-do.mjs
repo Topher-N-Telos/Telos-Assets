@@ -17,6 +17,8 @@ import { planRender, RenderPlanError } from './render-plan.mjs';
 import { QUALIFICATION_ID, QUALIFICATION_REQUEST, reservationUsd, missingScreeningCredential, localBudgetBlock } from './render-preflight.mjs';
 import { QUAL_ASSETS, isQualAsset } from './qual-assets.mjs';
 import { preserveOutsideMask } from './fidelity.mjs';
+import { decodePng } from './png.mjs';
+import { EDIT_SIZE, EDIT_REQUEST, EDIT_KEY, SOURCE_ID, MAX_SOURCE_BYTES, validRegion, supportedSource, regionMask } from './regional-edit.mjs';
 import { SCHEMA as MODERATION_SCHEMA, requestFingerprint, recordUsageOnce, recordEvent, appendDispute, reconcileUsage, listRegister, decisionForError } from './moderation-register.mjs';
 import { TASK_SCHEMA, bindTaskStore, getTask, listTasks, dueTasks, openTaskForJob, earliestOpenWake, setDisposition, recordIntegrity, markUnrecoverable, markFailed } from './provider-tasks.mjs';
 import { PREBUILT, PREBUILT_VERSION, refPlan, prebuiltScene, normalizePrebuilt } from './prebuilt-canon.mjs';
@@ -163,6 +165,9 @@ export class UserState extends DurableObject {
         return json(this.me());
       }
       if (b === 'render' && m === 'POST' && !c) return json(await this.admitRender(await this.body(request)));
+      if (b === 'regional-edit' && m === 'GET' && !c) return json(await this.regionalEditor());
+      if (b === 'regional-edit' && m === 'GET' && c) return json(this.regionalEditStatus(c));
+      if (b === 'regional-edit' && m === 'POST' && !c) return json(await this.admitRegionalEdit(await this.body(request)));
       if (b === 'render' && m === 'GET' && !c) return json(await this.renderQualificationStatus());
       if (b === 'render' && m === 'GET' && c && parts[4] === 'original') return this.qualOriginal(c);
       if (b === 'render' && m === 'GET' && c) return json(this.renderView(c));
@@ -725,11 +730,12 @@ export class UserState extends DurableObject {
     recordUsageOnce(this.regDb, { jobId: task.jobId, taskUUID: task.taskUUID, model: task.model, costKind: 'unknown', costUsd: null, estimateUsd: cfg.estUsdPerCall });   // may have been charged: estimate, reconcilable
   }
   async recoverStale() {
-    for (const j of this.q("SELECT id,idem,ledger_id FROM jobs WHERE state='working' AND updated_at<?", Date.now() - STALE_WORKING_MS)) {
+    for (const j of this.q("SELECT id,idem,ledger_id,params FROM jobs WHERE state='working' AND updated_at<?", Date.now() - STALE_WORKING_MS)) {
       // A job with a provider task still in flight (its own, or its face half's) is NOT interrupted: the alarm resumes the same task (alarm() -> requeueForTask).
       const face = this.one('SELECT id FROM jobs WHERE idem=?', j.idem + ':face');
       if (openTaskForJob(this.regDb, j.id) || (face && openTaskForJob(this.regDb, face.id))) continue;
       this.run("UPDATE jobs SET state='failed',failure='INTERRUPTED',refunded=1,updated_at=? WHERE id=?", Date.now(), j.id);
+      if (isPlannedJob(this.regDb, j.id)) this.deleteRenderInputs(JSON.parse(j.params));
       this.run("UPDATE grants SET state='released' WHERE job_idem=? AND state IN ('held','committed')", j.idem);
       // Runware calls that already produced a billed or estimated usage row keep that cost on the ledger; everything else is cancelled as before.
       const booked = this.one("SELECT SUM(usd) usd, MAX(estimated) est, COUNT(*) n FROM usage WHERE job_id IN (SELECT id FROM jobs WHERE ledger_id=?)", j.ledger_id);
@@ -898,7 +904,7 @@ export class UserState extends DurableObject {
    *         stageRequests:[{prompt,surface?,size?,maskPngBase64?}] } with one stageRequest per stage. Nothing here activates a model: planning only
    * accepts models that are ACTIVE in the render registry, and every stage is authorized again when it runs.
    */
-  async admitRender(body) {
+  async admitRender(body, { regionalEditor = false } = {}) {
     const cfg = this.cfg, now = Date.now();
     const bad = (field) => new ApiError(400, 'FIELD_INVALID', { field });
     const obj = (v) => v && typeof v === 'object' && !Array.isArray(v);
@@ -906,7 +912,7 @@ export class UserState extends DurableObject {
     if (!obj(body)) throw bad('body');
     only(body, ['idempotencyKey', 'renderRequest', 'stageRequests'], 'body');
     const idem = body.idempotencyKey;
-    if (typeof idem !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(idem)) throw bad('idempotencyKey');
+    if (typeof idem !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(idem) || (!regionalEditor && EDIT_KEY.test(idem))) throw bad('idempotencyKey');
     const rr = body.renderRequest;
     if (!obj(rr)) throw bad('renderRequest');
     only(rr, ['pathway', 'role', 'modelId', 'provider', 'usesMask', 'extraStages'], 'renderRequest');
@@ -921,13 +927,16 @@ export class UserState extends DurableObject {
     if (!Array.isArray(reqs) || reqs.length !== 1 + extra.length) throw bad('stageRequests');
     const stageRequests = reqs.map((s, i) => {
       if (!obj(s)) throw bad(`stageRequests.${i}`);
-      only(s, ['prompt', 'surface', 'size', 'maskPngBase64', 'qualAsset'], `stageRequests.${i}`);
+      only(s, ['prompt', 'surface', 'size', 'maskPngBase64', 'qualAsset', ...(regionalEditor ? ['sourceImageId', 'region'] : [])], `stageRequests.${i}`);
       if (typeof s.prompt !== 'string' || !s.prompt.trim() || s.prompt.length > 4000) throw bad(`stageRequests.${i}.prompt`);
       if (s.surface !== undefined && s.surface !== 'sfw') throw bad(`stageRequests.${i}.surface`);   // the trusted surface is set server-side; adult surface is not reachable from this route
       if (s.size !== undefined && !IMAGE_SIZES.includes(s.size)) throw bad(`stageRequests.${i}.size`);
       if (s.maskPngBase64 !== undefined && (typeof s.maskPngBase64 !== 'string' || s.maskPngBase64.length > 20000)) throw bad(`stageRequests.${i}.maskPngBase64`);
       const wantsMask = i === 0 ? renderRequest.usesMask : renderRequest.extraStages[i - 1].usesMask;
-      if (s.qualAsset !== undefined) {   // a named server-side source image + mask (single-stage regional edit): not combined with an uploaded mask, and its size is fixed by the asset
+      if (regionalEditor) {
+        if (i !== 0 || extra.length || !wantsMask || s.qualAsset !== undefined || s.maskPngBase64 !== undefined
+          || !SOURCE_ID.test(s.sourceImageId ?? '') || !validRegion(s.region) || s.size !== EDIT_SIZE) throw bad(`stageRequests.${i}.region`);
+      } else if (s.qualAsset !== undefined) {   // a named server-side source image + mask (single-stage regional edit): not combined with an uploaded mask, and its size is fixed by the asset
         if (i !== 0 || extra.length || !isQualAsset(s.qualAsset) || s.maskPngBase64 !== undefined || !wantsMask || (s.size !== undefined && s.size !== QUAL_ASSETS[s.qualAsset].size)) throw bad(`stageRequests.${i}.qualAsset`);
         if (!this.hasQual(s.qualAsset)) throw new ApiError(503, 'QUAL_ASSET_NOT_SEEDED');
       } else if (wantsMask !== (s.maskPngBase64 !== undefined)) throw bad(`stageRequests.${i}.maskPngBase64`);
@@ -943,6 +952,7 @@ export class UserState extends DurableObject {
       if (existing) return { ...this.renderView(existing.id), replay: true };
     }
     if (!cfg.generationEnabled) throw new ApiError(503, 'GENERATION_PAUSED');
+    if (regionalEditor && this.env.SCREEN_MODE === 'reject-all') throw new ApiError(503, 'OUTPUT_SCREENING_REJECT_ALL');
     let plan;
     try { plan = planRender(this.env, renderRequest, { devMock: this.devMock, adultAuthorized: eligibleForLowModeration(this.env, this.meta('email')) }); }
     catch (e) {
@@ -955,29 +965,47 @@ export class UserState extends DurableObject {
     if (last && now - last < cfg.minSubmitIntervalMs) throw new ApiError(429, 'TOO_SOON', { retryAfterMs: cfg.minSubmitIntervalMs - (now - last) });
     if (this.one("SELECT COUNT(*) n FROM jobs WHERE state IN ('created','working')").n >= cfg.maxQueuedUser) throw new ApiError(429, 'TOO_MANY_QUEUED');
     if (!this.unlimited && this.callsToday(now) + plan.stages.length > cfg.maxCallsPerDayUser) throw new ApiError(429, 'DAILY_CALL_CAP', { cap: cfg.maxCallsPerDayUser });
-    // masks are stored as private blobs referenced by id; the base64 never goes into the job row
-    const maskBlobIds = [];
-    const stored = stageRequests.map((s) => {
-      const { maskPngBase64, ...rest } = s;
-      if (maskPngBase64 === undefined) return rest;
-      let bytes; try { bytes = Uint8Array.from(atob(maskPngBase64), (c) => c.charCodeAt(0)); } catch { throw bad('maskPngBase64'); }
-      if (sniffImage(bytes) !== 'image/png') throw bad('maskPngBase64');
-      const blobId = this.putBlob(bytes, 'image/png'); maskBlobIds.push(blobId);
-      return { ...rest, maskBlobId: blobId };
-    });
-    // reservation: every stage at the larger of its published high price and the configured per-call estimate (an unknown-cost stage is booked at that estimate)
+    // Keep job inputs private, immutable and recoverable; never put image bytes in the job JSON.
+    const temporaryBlobIds = [], keep = (bytes) => {
+      const id = this.putBlob(bytes, 'image/png'); temporaryBlobIds.push(id); return id;
+    };
+    let stored, res;
     const reserveUsd = reservationUsd(plan, cfg);
-    const res = await this.ledger.reserve(this.meta('email'), reserveUsd);
-    if (!res.ok) { for (const id of maskBlobIds) this.delBlob(id); throw new ApiError(429, res.code); }
+    try {
+      stored = [];
+      for (const request of stageRequests) {
+        const { maskPngBase64, ...rest } = request;
+        if (regionalEditor) {
+          // This account's completed, delivered source only. No external URL, upload, withheld result or another account.
+          const source = this.editorSource(rest.sourceImageId);
+          if (!source) throw new ApiError(404, 'EDIT_SOURCE_NOT_AVAILABLE');
+          try {
+            const decoded = await decodePng(source.bytes);
+            if (![3,4].includes(decoded.channels)) throw new Error('PNG_UNSUPPORTED');
+          } catch { throw new ApiError(400, 'EDIT_SOURCE_PNG_UNSUPPORTED'); }
+          const mask = await regionMask(rest.region);
+          stored.push({ ...rest, sourceBlobId: keep(source.bytes), sourceSha256: await sha256Hex(source.bytes), maskBlobId: keep(mask) });
+        } else if (maskPngBase64 !== undefined) {
+          let bytes; try { bytes = Uint8Array.from(atob(maskPngBase64), (c) => c.charCodeAt(0)); } catch { throw bad('maskPngBase64'); }
+          if (sniffImage(bytes) !== 'image/png') throw bad('maskPngBase64');
+          stored.push({ ...rest, maskBlobId: keep(bytes) });
+        } else stored.push(rest);
+      }
+      res = await this.ledger.reserve(this.meta('email'), reserveUsd);
+      if (!res.ok) throw new ApiError(429, res.code);
+    } catch (e) {
+      for (const id of temporaryBlobIds) this.delBlob(id);
+      throw e;
+    }
     const jobId = rid();
     try {
       this.ctx.storage.transactionSync(() => {
         this.run("INSERT INTO jobs(id,idem,kind,hash,params,state,ledger_id,created_at,updated_at) VALUES(?,?,?,?,?,'created',?,?,?)", jobId, idem, 'render', hash,
-          JSON.stringify({ kind: 'render', renderRequest, stageRequests: stored, moderationMode: this.echoModeration().mode, adultAuthorized: eligibleForLowModeration(this.env, this.meta('email')) }), res.id, now, now);
+          JSON.stringify({ kind: 'render', renderRequest, stageRequests: stored, moderationMode: regionalEditor ? 'auto' : this.echoModeration().mode, adultAuthorized: eligibleForLowModeration(this.env, this.meta('email')) }), res.id, now, now);
         this.setMeta('lastSubmitAt', now);
       });
       await startRenderJob(this.regDb, { jobId, plan, now });
-    } catch (e) { for (const id of maskBlobIds) this.delBlob(id); await this.ledger.cancel(res.id); this.run("UPDATE jobs SET state='failed',failure='ADMISSION_FAILED' WHERE id=?", jobId); throw e; }
+    } catch (e) { for (const id of temporaryBlobIds) this.delBlob(id); await this.ledger.cancel(res.id); this.run("UPDATE jobs SET state='failed',failure='ADMISSION_FAILED' WHERE id=?", jobId); throw e; }
     await this.ctx.storage.setAlarm(Date.now() + 50);
     return { ...this.renderView(jobId), replay: false, reservedUsd: reserveUsd };
   }
@@ -988,10 +1016,13 @@ export class UserState extends DurableObject {
   async renderQualificationStatus() {
     const existing = this.qualificationJob();
     if (existing) return { job: this.renderView(existing.id), ready: false, reason: 'QUALIFICATION_ALREADY_SUBMITTED' };
+    return this.renderReadiness(QUALIFICATION_REQUEST);
+  }
+  async renderReadiness(request) {
     const cfg = this.cfg;
     let plan, reserveUsd = null, reason = null;
     try {
-      plan = planRender(this.env, QUALIFICATION_REQUEST, { devMock: this.devMock, adultAuthorized: eligibleForLowModeration(this.env, this.meta('email')) });
+      plan = planRender(this.env, request, { devMock: this.devMock, adultAuthorized: eligibleForLowModeration(this.env, this.meta('email')) });
       reserveUsd = reservationUsd(plan, cfg);
       if (missingScreeningCredential(this.env, plan)) reason = 'OUTPUT_SCREENING_KEY_MISSING';
     } catch (e) {
@@ -1008,6 +1039,42 @@ export class UserState extends DurableObject {
     }
     return { job: null, ready: !reason, reason, estimateUsd: plan?.estimate?.usdHigh ?? null,
       reserveUsd, planningLimitUsd: plan?.limits?.maxUsd ?? null, providerBalanceUsd: null };
+  }
+
+  editorSource(imageId) {
+    if (!SOURCE_ID.test(imageId ?? '')) return null;
+    const row = this.one("SELECT i.blob_id,b.size,b.mime FROM images i JOIN jobs j ON j.id=i.job_id JOIN blobs b ON b.id=i.blob_id WHERE i.id=? AND j.state='complete' AND b.mime='image/png' AND COALESCE(json_extract(i.meta,'$.moderation'),'auto')<>'low' AND COALESCE(json_extract(j.params,'$.moderationMode'),'auto')<>'low' AND COALESCE(json_extract(j.params,'$.renderRequest.pathway'),'sfw')='sfw'", imageId);
+    if (!row || row.size > MAX_SOURCE_BYTES) return null;
+    const blob = this.getBlob(row.blob_id);
+    return blob && supportedSource(blob.bytes) ? blob : null;
+  }
+  async regionalEditor() {
+    // The first chunk contains the PNG header; don't load whole images to populate the picker.
+    const candidates = this.q("SELECT i.id,i.kind,i.created_at,substr(c.data,1,33) header FROM images i JOIN jobs j ON j.id=i.job_id JOIN blobs b ON b.id=i.blob_id JOIN blob_chunks c ON c.blob_id=b.id AND c.idx=0 WHERE j.state='complete' AND b.mime='image/png' AND COALESCE(json_extract(i.meta,'$.moderation'),'auto')<>'low' AND COALESCE(json_extract(j.params,'$.moderationMode'),'auto')<>'low' AND COALESCE(json_extract(j.params,'$.renderRequest.pathway'),'sfw')='sfw' AND b.size<=? ORDER BY i.created_at DESC LIMIT 100", MAX_SOURCE_BYTES);
+    const images = candidates.filter(r => supportedSource(r.header)).map(({ id,kind,created_at }) => ({ id,kind,createdAt:created_at }));
+    const recent = this.q("SELECT id,idem,params,state FROM jobs WHERE kind='render' AND idem LIKE 'editor-%' AND json_extract(params,'$.stageRequests[0].sourceImageId') IS NOT NULL ORDER BY created_at DESC LIMIT 20").filter(j => EDIT_KEY.test(j.idem))
+      .map(j => ({ id:j.id,key:j.idem,state:j.state,sourceImageId:JSON.parse(j.params).stageRequests?.[0]?.sourceImageId ?? null }));
+    const readiness = await this.renderReadiness(EDIT_REQUEST);
+    if (this.env.SCREEN_MODE === 'reject-all') { readiness.ready=false; readiness.reason='OUTPUT_SCREENING_REJECT_ALL'; }
+    return { ...readiness, images, recent };
+  }
+  regionalEditStatus(key) {
+    if (!EDIT_KEY.test(key)) throw new ApiError(400, 'FIELD_INVALID');
+    const j = this.one("SELECT id,params FROM jobs WHERE kind='render' AND idem=? AND json_extract(params,'$.stageRequests[0].sourceImageId') IS NOT NULL", key);
+    return { job: j ? this.renderView(j.id) : null, sourceImageId: j ? JSON.parse(j.params).stageRequests?.[0]?.sourceImageId ?? null : null };
+  }
+  async admitRegionalEdit(body) {
+    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(k => !['idempotencyKey','sourceImageId','region','prompt'].includes(k))
+      || !EDIT_KEY.test(body.idempotencyKey ?? '') || typeof body.sourceImageId !== 'string' || !SOURCE_ID.test(body.sourceImageId) || !validRegion(body.region)
+      || typeof body.prompt !== 'string' || !body.prompt.trim() || body.prompt.length > 4000) throw new ApiError(400,'FIELD_INVALID');
+    return this.admitRender({ idempotencyKey:body.idempotencyKey, renderRequest:EDIT_REQUEST,
+      stageRequests:[{ prompt:body.prompt, sourceImageId:body.sourceImageId, region:body.region, size:EDIT_SIZE }] }, { regionalEditor:true });
+  }
+  deleteRenderInputs(p) {
+    for (const sr of p.stageRequests ?? []) {
+      if (sr.maskBlobId) this.delBlob(sr.maskBlobId);
+      if (sr.sourceBlobId) this.delBlob(sr.sourceBlobId);
+    }
   }
 
   /** Owner view of a planned render job: the stored plan's stages, their states and costs, the booked usage. No prompts, no images. */
@@ -1030,7 +1097,7 @@ export class UserState extends DurableObject {
     const finish = (r) => {
       if (r.status === 'complete') { if (r.result) this.run("UPDATE jobs SET state='complete',result=?,updated_at=? WHERE id=?", JSON.stringify(r.result), now(), jobId); }
       else if (r.status === 'terminated') this.run("UPDATE jobs SET state='failed',failure=?,updated_at=? WHERE id=? AND state!='complete'", r.code ?? 'RENDER_TERMINATED', now(), jobId);
-      if (r.status !== 'parked') for (const sr of p.stageRequests ?? []) if (sr.maskBlobId) this.delBlob(sr.maskBlobId);   // masks are only needed while stages can still run
+      if (r.status !== 'parked') this.deleteRenderInputs(p);
       return { parked: r.status === 'parked' };
     };
     try {
@@ -1050,6 +1117,13 @@ export class UserState extends DurableObject {
               mask: { bytes: q.mask.bytes, mime: 'image/png', convention: 'white-edit' },
               referenceImages: [{ bytes: q.source.bytes, mime: 'image/png', label: 'the image to edit' }] };
           }
+          if (sr.sourceBlobId) {
+            if (!openTaskForJob(self.regDb, jobId) && (self.env.SCREEN_MODE === 'reject-all' || !String(self.env.OPENAI_API_KEY ?? '').trim())) throw new Error('OUTPUT_SCREENING_UNAVAILABLE');
+            const source = self.getBlob(sr.sourceBlobId), mask = self.getBlob(sr.maskBlobId);
+            if (!source || !mask || await sha256Hex(source.bytes) !== sr.sourceSha256) throw new Error('EDIT_SOURCE_INTEGRITY');
+            return { prompt:sr.prompt, surface:'sfw', size:EDIT_SIZE, mask:{ bytes:mask.bytes,mime:'image/png',convention:'white-edit' },
+              referenceImages:[{ bytes:source.bytes,mime:'image/png',label:'the image to edit' }] };
+          }
           const mask = sr.maskBlobId ? (() => { const b = self.getBlob(sr.maskBlobId); return b ? { bytes: b.bytes, mime: b.mime } : null; })() : null;
           if (stage.usesMask && !mask) throw new Error('MASK_UNAVAILABLE');
           return { prompt: sr.prompt, surface: sr.surface ?? 'sfw', ...(sr.size ? { size: sr.size } : {}), ...(mask ? { mask } : {}) };
@@ -1068,6 +1142,7 @@ export class UserState extends DurableObject {
         now
       }));
     } catch (e) {   // anything unexpected: record it, end the job, never retry automatically (a retry could be a second charge)
+      this.deleteRenderInputs(p);
       this.logFailure(jobId, { code: 'RENDER_EXECUTOR_ERROR', diagnostic: e?.message });
       this.run("UPDATE jobs SET state='failed',failure='RENDER_EXECUTOR_ERROR',updated_at=? WHERE id=? AND state!='complete'", now(), jobId);
       return { parked: false };
