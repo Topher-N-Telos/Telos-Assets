@@ -65,7 +65,7 @@ export function resolveImagePath(env, { pathway, hasMask = false, devMock = fals
  * Build the renderer for one call. `factories` = { openai(opts), runware(opts) } (the real adapter constructors in production,
  * fakes in tests). Only the chosen provider's factory is ever invoked.
  */
-export function selectRenderer(env, args, { factories, devMock = false, openaiModel, quality, size, moderationMode, adultAuthorized = false, screeningActive = outputScreeningActive(env) }) {
+export function selectRenderer(env, args, { factories, devMock = false, openaiModel, quality, size, moderationMode, adultAuthorized = false, screeningActive = outputScreeningActive(env), runwareOptions = {} }) {
   const allowLowModeration = env.ECHO_LOW_MODERATION !== 'false';
   const pathway = pathwayFor({ surface: args.surface, moderationMode, allowLowModeration });
   const { provider } = resolveImagePath(env, { pathway, hasMask: !!args.mask, devMock, adultAuthorized, screeningActive });
@@ -73,6 +73,7 @@ export function selectRenderer(env, args, { factories, devMock = false, openaiMo
     ? factories.runware({
         apiKey: env.RUNWARE_API_KEY, allowLowModeration,
         ...(env.RUNWARE_MODEL ? { model: env.RUNWARE_MODEL } : {}),
+        ...runwareOptions,   // durable task store + timing knobs; never reaches the OpenAI factory
         ...(devMock && env.RUNWARE_API_BASE ? { apiRoot: env.RUNWARE_API_BASE } : {})
       })
     : factories.openai({

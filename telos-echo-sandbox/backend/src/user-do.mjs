@@ -11,7 +11,9 @@ import { createRunwareImageAdapter, RUNWARE_DEFAULT_MODEL } from '../../src/runw
 import { selectRenderer, resolveImagePath, pathwayFor, ImagePathError } from './image-paths.mjs';
 import { ApiError, parseConfig, costFromUsage, dayKey, containsMinorSignal, sniffImage, firstNumber, normalizeOnboarding, KINDS, isKind, baseKind } from './common.mjs';
 import { screenUpload, screenOutput } from './safety.mjs';
+import { sha256Hex } from './moderation-register.mjs';
 import { SCHEMA as MODERATION_SCHEMA, requestFingerprint, recordUsageOnce, recordEvent, appendDispute, reconcileUsage, listRegister, decisionForError } from './moderation-register.mjs';
+import { TASK_SCHEMA, bindTaskStore, getTask, listTasks, dueTasks, openTaskForJob, earliestOpenWake, setDisposition, recordIntegrity, markUnrecoverable, markFailed } from './provider-tasks.mjs';
 import { PREBUILT, PREBUILT_VERSION, refPlan, prebuiltScene, normalizePrebuilt } from './prebuilt-canon.mjs';
 import { STYLES, WORLD_IDS, WORLD_VISUAL, worldCanon, SUB_WORLDS, MARIS_DEEP_SPECIES, COLLAGE_COUNTS, COLLAGE_ROWS, MAX_ECHO_REFS, QUOTE_TTL_MS, skolPrices, priceFor, normalizeFormat, normalizeEcho, sizeFor, echoDirection, styleId, eligibleForLowModeration } from './echo.mjs';
 
@@ -22,6 +24,13 @@ const MAX_ECHO_POSTS = 500, MAX_ECHO_UPLOADS_PER_DAY = 30;
 function cleanCaption(c) { const t = String(c ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ').trim(); if (t.length > 2200) throw new ApiError(400, 'CAPTION_TOO_LONG'); return t; }
 const PREBUILT_KIND = 'prebuilt';
 const STALE_WORKING_MS = 10 * 60 * 1000;
+/** Local-mock only (DEV_BYPASS_AUTH + OPENAI_API_BASE): lets the local harness shrink the waits so delayed/interrupted/unrecoverable paths run in seconds. Ignored everywhere else. */
+function runwareTestKnobs(env) {
+  const o = {};
+  for (const [k, opt] of [['RUNWARE_TEST_MAX_WAIT_MS', 'maxWaitMs'], ['RUNWARE_TEST_RESUME_MS', 'resumeDelayMs'], ['RUNWARE_TEST_MAX_AGE_MS', 'maxTaskAgeMs'], ['RUNWARE_TEST_GRACE_MS', 'notFoundGraceMs'], ['RUNWARE_TEST_POLL_MS', 'pollInitialMs'], ['RUNWARE_TEST_LEASE_MS', 'leaseMs']]) { const n = Number(env[k]); if (Number.isFinite(n) && n > 0) o[opt] = n; }
+  return o;
+}
+const DISPOSITION_BY_ERROR = Object.freeze({ IMAGE_PROVIDER_REQUEST_BLOCKED: 'refused_request', IMAGE_PROVIDER_REFUSED_CONTENT: 'refused_content', IMAGE_PROVIDER_CONTENT_FLAGGED: 'flagged_withheld', IMAGE_PROVIDER_TASK_UNRECOVERABLE: 'unrecoverable', IMAGE_INTEGRITY_MISMATCH: 'integrity_mismatch' });
 const rid = () => crypto.randomUUID().replace(/-/g, '').slice(0, 22);
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 const sha = async (s) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -31,7 +40,7 @@ export class UserState extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
-    ctx.blockConcurrencyWhile(async () => this.migrate());
+    ctx.blockConcurrencyWhile(async () => { this.migrate(); await this.scheduleWake(); });   // after a restart, re-arm the alarm if a provider task is still open
   }
   get cfg() { return parseConfig(this.env); }
   /** Admission-time check that this user's pathway can run (key present, no masked edit on Runware). Explicit 503 code, no fallback. */
@@ -68,6 +77,7 @@ export class UserState extends DurableObject {
       'CREATE TABLE IF NOT EXISTS quotes(id TEXT PRIMARY KEY, bind TEXT NOT NULL, amount INTEGER NOT NULL, state TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at INTEGER)'
     ]) this.sql.exec(s);
     for (const s of MODERATION_SCHEMA) this.sql.exec(s);   // append-only moderation register (owner-only; see moderation-register.mjs)
+    for (const s of TASK_SCHEMA) this.sql.exec(s);         // durable provider-task records (Runware only; see provider-tasks.mjs)
   }
 
   // ---------- blobs ----------
@@ -148,7 +158,7 @@ export class UserState extends DurableObject {
       }
       if (b === 'overview' && m === 'GET') return json({ email: this.meta('email'), ...this.me() });
       // Moderation register: READ the history, or APPEND a dispute entry. Neither changes any job, image, allotment or provider decision.
-      if (b === 'moderation' && m === 'GET') return json({ email: this.meta('email'), events: listRegister(this.regDb) });
+      if (b === 'moderation' && m === 'GET') return json({ email: this.meta('email'), events: listRegister(this.regDb), providerTasks: listTasks(this.regDb) });
       if (b === 'reconcile' && m === 'POST') {   // owner supplies the provider's real price for an ESTIMATED call; replaces the estimate (never adds)
         const j = await this.body(request);
         const job = this.one('SELECT ledger_id FROM jobs WHERE id=?', String(j.jobId ?? ''));
@@ -645,16 +655,53 @@ export class UserState extends DurableObject {
   async alarm() {
     try {
       await this.recoverStale();
-      const job = this.one("SELECT id FROM jobs WHERE state='created' ORDER BY created_at LIMIT 1");
+      let job = this.one("SELECT id FROM jobs WHERE state='created' ORDER BY created_at LIMIT 1");
+      if (!job) { const due = dueTasks(this.regDb, Date.now())[0]; if (due) job = this.requeueForTask(due); }   // a restarted Worker resumes parked provider tasks here
       if (job) await this.runJob(job.id);
     } catch (e) { console.error('alarm_error', e?.message); }     // never throw: a thrown alarm is auto-retried (extra spend risk)
-    try { if (this.one("SELECT 1 x FROM jobs WHERE state='created' LIMIT 1")) await this.ctx.storage.setAlarm(Date.now() + 250); } catch { /* ignore */ }
+    await this.scheduleWake();
+  }
+  /** Next alarm: 250 ms if a job is queued, otherwise the earliest moment a parked provider task is due (never sooner than 1 s, to avoid spinning). */
+  async scheduleWake() {
+    try {
+      if (this.one("SELECT 1 x FROM jobs WHERE state='created' LIMIT 1")) { await this.ctx.storage.setAlarm(Date.now() + 250); return; }
+      const wake = earliestOpenWake(this.regDb);
+      if (wake !== null) {
+        const at = Math.max(wake, Date.now() + 1000), cur = await this.ctx.storage.getAlarm();
+        if (cur === null || cur > at) await this.ctx.storage.setAlarm(at);   // never push an earlier alarm later
+      }
+    } catch { /* ignore */ }
+  }
+  /**
+   * Put the job that owns a due provider task back in the queue. A Telō package's face half resumes through its PARENT (runJob reuses the
+   * existing face job), so the whole unit still completes or refunds together. Returns {id} or null (no resumable job: the orphan is closed).
+   */
+  requeueForTask(task) {
+    const j = this.one('SELECT id,idem,state FROM jobs WHERE id=?', task.jobId);
+    const owner = j && j.idem.endsWith(':face') ? this.one('SELECT id,state FROM jobs WHERE idem=?', j.idem.slice(0, -5)) : j;
+    if (owner && owner.state === 'working') { this.run("UPDATE jobs SET state='created',updated_at=? WHERE id=? AND state='working'", Date.now(), owner.id); return { id: owner.id }; }
+    this.closeOrphanTask(task);
+    return null;
+  }
+  /** An open provider task whose job no longer exists or has already ended: never submit or deliver anything; account for it honestly. */
+  closeOrphanTask(task) {
+    const cfg = this.cfg;
+    if (task.state === 'prepared') { markFailed(this.regDb, task.taskKey, { label: 'IMAGE_PROVIDER_TASK_ABANDONED', costKind: 'zero', costUsd: 0 }); setDisposition(this.regDb, task.taskKey, 'provider_failed'); return; }   // never sent: certain zero
+    markUnrecoverable(this.regDb, task.taskKey);
+    setDisposition(this.regDb, task.taskKey, 'unrecoverable');
+    recordUsageOnce(this.regDb, { jobId: task.jobId, taskUUID: task.taskUUID, model: task.model, costKind: 'unknown', costUsd: null, estimateUsd: cfg.estUsdPerCall });   // may have been charged: estimate, reconcilable
   }
   async recoverStale() {
     for (const j of this.q("SELECT id,idem,ledger_id FROM jobs WHERE state='working' AND updated_at<?", Date.now() - STALE_WORKING_MS)) {
+      // A job with a provider task still in flight (its own, or its face half's) is NOT interrupted: the alarm resumes the same task (alarm() -> requeueForTask).
+      const face = this.one('SELECT id FROM jobs WHERE idem=?', j.idem + ':face');
+      if (openTaskForJob(this.regDb, j.id) || (face && openTaskForJob(this.regDb, face.id))) continue;
       this.run("UPDATE jobs SET state='failed',failure='INTERRUPTED',refunded=1,updated_at=? WHERE id=?", Date.now(), j.id);
       this.run("UPDATE grants SET state='released' WHERE job_idem=? AND state IN ('held','committed')", j.idem);
-      try { await this.ledger.cancel(j.ledger_id); } catch { /* ignore */ }
+      // Runware calls that already produced a billed or estimated usage row keep that cost on the ledger; everything else is cancelled as before.
+      const booked = this.one("SELECT SUM(usd) usd, MAX(estimated) est, COUNT(*) n FROM usage WHERE job_id IN (SELECT id FROM jobs WHERE ledger_id=?)", j.ledger_id);
+      const runware = this.one("SELECT 1 x FROM provider_tasks WHERE job_id IN (SELECT id FROM jobs WHERE ledger_id=?) LIMIT 1", j.ledger_id);
+      try { if (runware && booked?.n) await this.ledger.settle(j.ledger_id, booked.usd, !!booked.est); else await this.ledger.cancel(j.ledger_id); } catch { /* ignore */ }
     }
   }
 
@@ -673,7 +720,8 @@ export class UserState extends DurableObject {
     const sceneIntro = echo ? (p.format === 'collage' ? 'A multi-panel story collage on one canvas.' : 'A single scene image.') + ' Every person depicted is an adult (18 or over).' : pb ? pb.sceneIntro : face
       ? 'Face-detail close-up of ' + (p.kind === 'avatar' ? 'the user\'s own avatar' : 'the user\'s Telōsian companion') + ', the SAME person as the attached full-length reference: head and shoulders with the face filling most of the frame, calm neutral expression, soft even lighting, sharp skin, hair and eye detail, plain uncluttered background.'
       : 'Onboarding full-length reference image of ' + (p.kind === 'avatar' ? 'the user\'s own avatar' : 'the user\'s first Telōsian companion') + ': one person, the ENTIRE body visible from head to feet including footwear, standing upright and facing the camera in a relaxed neutral pose with arms slightly away from the body, centered with clear space around the figure, shown in their world against an uncluttered background that does not hide the silhouette.';
-    let usedProvider = false, lastRunwareCall = null;
+    let usedProvider = false, lastRunwareCall = null, parked = false;
+    const taskKey = `rw:${jobId}`;
 
     const service = createSceneImageService({
       scenes: { async getAuthorizedScene(uid, sid) {
@@ -709,8 +757,21 @@ export class UserState extends DurableObject {
         },
         async savePrivateImage(rec) {
           const id = rid(); const { bytes, ...m } = rec;
-          self.run('INSERT INTO images(id,job_id,kind,blob_id,meta,accepted,created_at) VALUES(?,?,?,?,?,0,?)', id, jobId, face ? p.kind + '_face' : p.kind, self.putBlob(bytes, rec.mime),
-            JSON.stringify({ ...(echo ? { format: p.format, panelCount: p.panelCount, showPanelNumbers: p.showPanelNumbers, style: p.style, world: p.world, subWorld: p.subWorld ?? null, aspect: p.aspect, refinedFrom: p.refinedFrom ?? null, scene: p.prompt.slice(0, 300), skolQuoted: p.skolQuoted ?? null, captions: [] } : {}), part: face ? 'face' : 'full', model: m.providerModel, quality: cfg.quality, size: cfg.size, referenceCount: m.referenceCount, endpoint: m.endpoint, moderation: m.moderation, ...(pb ? { charId: p.charId, form: p.form, mode: p.mode } : {}) }), Date.now());
+          const rwTask = getTask(self.regDb, taskKey);   // Runware jobs only: byte-integrity check and duplicate-delivery guard
+          const deliveredSha = rwTask ? await sha256Hex(new Uint8Array(bytes)) : null;
+          if (rwTask) {   // a resumed job must not store the same provider image twice
+            const dup = self.q('SELECT id,meta FROM images WHERE job_id=?', jobId).find((r) => { try { return JSON.parse(r.meta).sha256 === deliveredSha; } catch { return false; } });
+            if (dup) { recordIntegrity(self.regDb, taskKey, deliveredSha); return { id: dup.id }; }
+          }
+          const blobId = self.putBlob(bytes, rec.mime);
+          if (rwTask) {   // read back exactly what will be served and compare it with the provider's decoded bytes
+            const back = self.getBlob(blobId);
+            const verdict = recordIntegrity(self.regDb, taskKey, back ? await sha256Hex(back.bytes) : 'missing');
+            if (verdict === 'mismatch') { self.delBlob(blobId); setDisposition(self.regDb, taskKey, 'integrity_mismatch'); throw new Error('IMAGE_INTEGRITY_MISMATCH'); }
+            setDisposition(self.regDb, taskKey, 'delivered');
+          }
+          self.run('INSERT INTO images(id,job_id,kind,blob_id,meta,accepted,created_at) VALUES(?,?,?,?,?,0,?)', id, jobId, face ? p.kind + '_face' : p.kind, blobId,
+            JSON.stringify({ ...(echo ? { format: p.format, panelCount: p.panelCount, showPanelNumbers: p.showPanelNumbers, style: p.style, world: p.world, subWorld: p.subWorld ?? null, aspect: p.aspect, refinedFrom: p.refinedFrom ?? null, scene: p.prompt.slice(0, 300), skolQuoted: p.skolQuoted ?? null, captions: [] } : {}), part: face ? 'face' : 'full', model: m.providerModel, ...(deliveredSha ? { sha256: deliveredSha } : {}), quality: cfg.quality, size: cfg.size, referenceCount: m.referenceCount, endpoint: m.endpoint, moderation: m.moderation, ...(pb ? { charId: p.charId, form: p.form, mode: p.mode } : {}) }), Date.now());
           return { id };
         }
       },
@@ -726,14 +787,17 @@ export class UserState extends DurableObject {
           return { id: g.id };
         },
         async commit(h) { self.run("UPDATE grants SET state='committed' WHERE id=? AND state='held'", h.id); },
-        async release(h) { self.run("UPDATE grants SET state='released' WHERE id=? AND state='held'", h.id); }
+        async release(h) { if (parked) return; self.run("UPDATE grants SET state='released' WHERE id=? AND state='held'", h.id); }   // parked on a still-running provider task: the hold stays
       },
       jobs: {
         async findOrCreate(uid, key) { const j = self.one('SELECT id,state,result FROM jobs WHERE idem=?', key); if (!j) throw new Error('JOB_NOT_FOUND'); return { id: j.id, state: j.state, result: j.result ? JSON.parse(j.result) : undefined }; },
         async claim(id) { if (self.one('SELECT state FROM jobs WHERE id=?', id)?.state !== 'created') return false; self.run("UPDATE jobs SET state='working',updated_at=? WHERE id=?", Date.now(), id); return true; },
         // A Telō package parent stays 'working' until its face half also succeeds (runJob flips it to complete).
         async complete(id, result) { self.run(`UPDATE jobs SET ${p.part === 'package' ? '' : "state='complete',"}result=?,updated_at=? WHERE id=?`, JSON.stringify(result), Date.now(), id); },
-        async fail(id, code) { self.run("UPDATE jobs SET state='failed',failure=?,updated_at=? WHERE id=?", code, Date.now(), id); }
+        async fail(id, code) {
+          if (parked) { self.run('UPDATE jobs SET updated_at=? WHERE id=?', Date.now(), id); return; }   // not a failure: the provider task is still running; the same task is polled again later
+          self.run("UPDATE jobs SET state='failed',failure=?,updated_at=? WHERE id=?", code, Date.now(), id);
+        }
       },
       safeguards: {
         async beforeGeneration({ snapshots }) {
@@ -754,16 +818,20 @@ export class UserState extends DurableObject {
       } },
       openaiImage: async (args) => {
         // Separate pathways (src/image-paths.mjs): sfw and lowmod each pick their own provider; no cross-provider fallback.
-        const sel = selectRenderer(self.env, args, { factories: { openai: createOpenAIImageAdapter, runware: createRunwareImageAdapter }, devMock: self.devMock, openaiModel: cfg.model, quality: cfg.quality, size: cfg.size, moderationMode: p.moderationMode, adultAuthorized: p.adultAuthorized === true });
+        const sel = selectRenderer(self.env, args, { factories: { openai: createOpenAIImageAdapter, runware: createRunwareImageAdapter }, devMock: self.devMock, openaiModel: cfg.model, quality: cfg.quality, size: cfg.size, moderationMode: p.moderationMode, adultAuthorized: p.adultAuthorized === true,
+          runwareOptions: { taskStore: bindTaskStore(self.regDb, { taskKey, jobId }), ...(self.devMock ? runwareTestKnobs(self.env) : {}) } });
         usedProvider = true;
         const rw = sel.provider === 'runware';
         const { idempotencyKey: _i, quoteId: _q, skolQuoted: _s, adultAuthorized: _a, moderationMode: _m, ...stableRequest } = p;   // what the user asked for, minus per-attempt tokens
         const fp = rw ? await requestFingerprint({ basis: stableRequest, prompt: args.prompt, model: self.env.RUNWARE_MODEL || RUNWARE_DEFAULT_MODEL, size: args.size || cfg.size, quality: cfg.quality, surface: args.surface, pathway: sel.pathway, hasMask: !!args.mask, referenceImages: args.referenceImages ?? [] }) : null;
         let result;
-        try { result = await sel.call(args); }
+        try { result = await sel.call(rw ? { ...args, taskFingerprint: fp } : args); }
         catch (e) {
           if (rw && e?.runware) {   // a Runware call that produced no deliverable image: book what it cost (or that it is unknown) exactly once, record moderation decisions
             const m = e.runware;
+            if (m.costKind === 'pending') { parked = true; throw e; }   // task still running: nothing is billed or booked until it resolves
+            const disp = DISPOSITION_BY_ERROR[e.message] ?? 'provider_failed';
+            setDisposition(self.regDb, taskKey, disp);
             recordUsageOnce(self.regDb, { jobId, taskUUID: m.taskUUID, model: m.model, costKind: m.costKind, costUsd: m.costUsd, estimateUsd: cfg.estUsdPerCall });
             const decision = decisionForError(e.message);
             if (decision) recordEvent(self.regDb, { jobId, taskUUID: m.taskUUID, pathway: sel.pathway, provider: 'runware', model: m.model, decision, providerCode: m.providerCode, fingerprint: fp, costKind: m.costKind, costUsd: m.costUsd });
@@ -787,6 +855,7 @@ export class UserState extends DurableObject {
       await service({ principal, trustedSurface: 'sfw',
         request: { sceneId, idempotencyKey: job.idem, purpose: 'manual', quoteId: null, artDirection: echo ? echoDirection(p) : pb ? pb.artDirection : [face ? 'Face close-up only; keep the same outfit neckline, hair and skin as the reference.' : '', p.description, p.personality && `Temperament and bearing (let it shape posture and expression only, never the clothing or setting): ${p.personality}`, p.style && `Style: ${p.style}`].filter(Boolean).join('\n'), mode: echo ? 'echo' : pb ? pb.mode : 'portrait', quality: cfg.quality, size: echo ? sizeFor(p) : cfg.size, } });
     } catch { /* recorded on the job row and in diag */ }
+    return { parked };
   }
 
   /**
@@ -800,16 +869,29 @@ export class UserState extends DurableObject {
     const isPackage = (baseKind(p.kind) === 'telo' || p.kind === 'avatar') && p.part === 'package';
     const ids = [jobId];
     let faceFailure = null, fullOk = false;
-    await this.renderPart(jobId);
+    // A package parent whose full-length half already finished before an interruption resumes at its face half (the full image is not regenerated).
+    if (!(isPackage && job.result)) {
+      const rp = await this.renderPart(jobId);
+      if (rp.parked) return this.scheduleWake();   // provider task still running: leave the job working, keep the hold and the ledger reservation
+    }
     const first = this.one('SELECT state,result FROM jobs WHERE id=?', jobId);
     if (isPackage) {
-      fullOk = !!first?.result && first.state === 'working';
+      fullOk = !!first?.result && ['working', 'created'].includes(first.state);
       if (fullOk) {
-        const fullId = JSON.parse(first.result).imageId, faceJobId = rid(), now = Date.now();
-        this.run("INSERT INTO jobs(id,idem,kind,hash,params,state,ledger_id,created_at,updated_at) VALUES(?,?,?,'face',?,'created',?,?,?)",
-          faceJobId, job.idem + ':face', p.kind, JSON.stringify({ ...p, part: 'face', refImageId: fullId }), job.ledger_id, now, now);
+        const fullId = JSON.parse(first.result).imageId, now = Date.now();
+        const prior = this.one('SELECT id,state FROM jobs WHERE idem=?', job.idem + ':face');
+        let faceJobId;
+        if (prior) { faceJobId = prior.id; if (['working', 'created'].includes(prior.state)) this.run("UPDATE jobs SET state='created',updated_at=? WHERE id=?", now, faceJobId); }   // resuming a parked/interrupted face half
+        else {
+          faceJobId = rid();
+          this.run("INSERT INTO jobs(id,idem,kind,hash,params,state,ledger_id,created_at,updated_at) VALUES(?,?,?,'face',?,'created',?,?,?)",
+            faceJobId, job.idem + ':face', p.kind, JSON.stringify({ ...p, part: 'face', refImageId: fullId }), job.ledger_id, now, now);
+        }
         ids.push(faceJobId);
-        await this.renderPart(faceJobId);
+        if (!prior || ['working', 'created'].includes(prior.state)) {
+          const frp = await this.renderPart(faceJobId);
+          if (frp.parked) return this.scheduleWake();
+        }
         const f = this.one('SELECT state,result,failure FROM jobs WHERE id=?', faceJobId);
         if (f?.state === 'complete') {
           this.run("UPDATE jobs SET state='complete',result=?,updated_at=? WHERE id=?", JSON.stringify({ ...JSON.parse(first.result), faceImageId: JSON.parse(f.result).imageId }), Date.now(), jobId);
