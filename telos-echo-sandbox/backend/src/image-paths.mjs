@@ -45,9 +45,14 @@ export function providerFor(env, pathway) {
   return raw;
 }
 
-/** Everything that can be known before any provider is called. Throws ImagePathError; never falls back. */
-export function resolveImagePath(env, { pathway, hasMask = false, devMock = false, adultAuthorized = false, screeningActive = outputScreeningActive(env) }) {
-  const provider = providerFor(env, pathway);
+/**
+ * The gates for ONE provider on ONE pathway. resolveImagePath (below) uses it with the pathway's configured provider; the render
+ * planner uses it once per stage, so each stage of a planned multi-provider job is authorized on its own provider's gates.
+ * Passing one stage's gates never authorizes another stage. Throws ImagePathError; never falls back.
+ */
+export function resolveProviderGates(env, { provider, pathway, hasMask = false, devMock = false, adultAuthorized = false, screeningActive = outputScreeningActive(env) }) {
+  if (!PATHWAYS.includes(pathway)) throw new ImagePathError('IMAGE_PATH_UNKNOWN', pathway);
+  if (!PROVIDERS.includes(provider)) throw new ImagePathError('IMAGE_PATH_PROVIDER_INVALID', pathway);
   if (provider === 'runware') {
     if (!env.RUNWARE_API_KEY) throw new ImagePathError('IMAGE_PATH_RUNWARE_KEY_MISSING', pathway);
     if (hasMask) throw new ImagePathError('IMAGE_PATH_RUNWARE_MASK_UNSUPPORTED', pathway);
@@ -60,6 +65,28 @@ export function resolveImagePath(env, { pathway, hasMask = false, devMock = fals
     throw new ImagePathError('OPENAI_KEY_MISSING', pathway);
   }
   return { pathway, provider };
+}
+
+/** Everything that can be known before any provider is called. Throws ImagePathError; never falls back. */
+export function resolveImagePath(env, { pathway, hasMask = false, devMock = false, adultAuthorized = false, screeningActive = outputScreeningActive(env) }) {
+  const provider = providerFor(env, pathway);
+  return resolveProviderGates(env, { provider, pathway, hasMask, devMock, adultAuthorized, screeningActive });
+}
+
+/**
+ * Providers a PLANNED job may use on a pathway. Unset = only the pathway's own provider (so nothing changes until the owner opts in).
+ * Setting SFW_STAGE_PROVIDERS / LOWMOD_STAGE_PROVIDERS (comma list of openai, runware) lets planned stages span providers; the
+ * pathway's own provider always comes first. This is planning-time authorization, not fallback: nothing here is consulted after a
+ * failure or refusal.
+ */
+export const PATHWAY_STAGE_VAR = Object.freeze({ sfw: 'SFW_STAGE_PROVIDERS', lowmod: 'LOWMOD_STAGE_PROVIDERS' });
+export function stageProvidersFor(env, pathway) {
+  const primary = providerFor(env, pathway);
+  const raw = env?.[PATHWAY_STAGE_VAR[pathway]];
+  if (raw === undefined || raw === null || raw === '') return [primary];
+  const listed = String(raw).split(',').map((x) => x.trim()).filter(Boolean);
+  if (!listed.length || listed.some((x) => !PROVIDERS.includes(x))) throw new ImagePathError('IMAGE_PATH_STAGE_PROVIDERS_INVALID', pathway);
+  return [...new Set([primary, ...listed])];
 }
 
 /**
