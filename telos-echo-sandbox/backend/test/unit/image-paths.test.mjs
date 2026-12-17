@@ -199,3 +199,23 @@ test('staging config: generation off, no shared resources, DOs defined without s
   assert.match(prod, /SFW_IMAGE_PROVIDER = "openai"/); assert.match(prod, /LOWMOD_IMAGE_PROVIDER = "openai"/);
   assert.doesNotMatch(prod, /RUNWARE_ADULT_PATH_AUTHORIZED|GENERATION_ENABLED = "true"/);
 });
+
+test('registry guard: RUNWARE_MODEL can only name an ACTIVE model; unqualified, held and FLUX (incl. derivatives) never construct the adapter', () => {
+  const env = (m) => ({ ...OK, SFW_IMAGE_PROVIDER: 'runware', ...(m === undefined ? {} : { RUNWARE_MODEL: m }) });
+  for (const [m, want] of [['alibaba:qwen-image-edit@2511', 'IMAGE_PATH_MODEL_NOT_ACTIVE'], ['bytedance:seedream@5.5', 'IMAGE_PATH_MODEL_NOT_ACTIVE'], ['exactly:illustrative@training', 'IMAGE_PATH_MODEL_NOT_ACTIVE'],
+    ['google:gemini-nano-banana@3', 'IMAGE_PATH_MODEL_NOT_ACTIVE'], ['bfl:2@1', 'IMAGE_PATH_MODEL_EXCLUDED'], ['somebody:flux-remix@7', 'IMAGE_PATH_MODEL_EXCLUDED'], ['not:in-register@1', 'IMAGE_PATH_MODEL_NOT_ACTIVE']]) {
+    const f = fakes();
+    assert.equal(code(() => selectRenderer(env(m), { surface: 'sfw' }, { screeningActive: true, factories: f.factories, moderationMode: 'auto' })), want, m);
+    assert.equal(f.log.built.length, 0, `adapter must not be built for ${m}`);
+  }
+  // unset and the explicit default are unchanged behavior
+  for (const m of [undefined, 'openai:gpt-image@2.6-sunburst']) {
+    const f = fakes();
+    const r = selectRenderer(env(m), { surface: 'sfw' }, { screeningActive: true, factories: f.factories, moderationMode: 'auto' });
+    assert.deepEqual([r.provider, f.log.built.map((b) => b.name)], ['runware', ['runware']]);
+  }
+  // OpenAI pathways never consult the guard
+  const f = fakes();
+  selectRenderer({ ...OK, RUNWARE_MODEL: 'bfl:2@1' }, { surface: 'sfw' }, { factories: f.factories, moderationMode: 'auto', openaiModel: 'm' });
+  assert.deepEqual(f.log.built.map((b) => b.name), ['openai']);
+});

@@ -22,6 +22,7 @@
  *  - Runware may NOT serve the sfw pathway until a real output screener is registered and selected (safety.mjs OUTPUT_SCREENERS).
  */
 import { outputScreeningActive } from './safety.mjs';
+import { RUNWARE_DEFAULT_MODEL_ID, isActive, isExcludedId } from './render-registry.mjs';
 
 export const PATHWAYS = Object.freeze(['sfw', 'lowmod']);
 export const PROVIDERS = Object.freeze(['openai', 'runware']);
@@ -69,6 +70,13 @@ export function selectRenderer(env, args, { factories, devMock = false, openaiMo
   const allowLowModeration = env.ECHO_LOW_MODERATION !== 'false';
   const pathway = pathwayFor({ surface: args.surface, moderationMode, allowLowModeration });
   const { provider } = resolveImagePath(env, { pathway, hasMask: !!args.mask, devMock, adultAuthorized, screeningActive });
+  if (provider === 'runware') {
+    // Registry guard: a Runware model must be ACTIVE in the render registry. RUNWARE_MODEL can no longer point a pathway at an
+    // unqualified, held or excluded (FLUX and derivatives) model. Unset still means the existing default, so behavior is unchanged.
+    const modelId = env.RUNWARE_MODEL || RUNWARE_DEFAULT_MODEL_ID;
+    if (isExcludedId(`runware/${modelId}`) || isExcludedId(modelId)) throw new ImagePathError('IMAGE_PATH_MODEL_EXCLUDED', pathway);
+    if (!isActive(`runware/${modelId}`)) throw new ImagePathError('IMAGE_PATH_MODEL_NOT_ACTIVE', pathway);
+  }
   const render = provider === 'runware'
     ? factories.runware({
         apiKey: env.RUNWARE_API_KEY, allowLowModeration,
