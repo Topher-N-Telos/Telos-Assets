@@ -21,5 +21,6 @@ TELOS_IMAGE_SEND_SAFETY_IDENTIFIER=false
 # Secret, server side only: `wrangler secret put RUNWARE_API_KEY` or Cloudflare dashboard > Workers > telos-echo-api > Settings > Variables and Secrets (type Secret).
 # Never paste it into chat, source files, wrangler.toml, or the app bundle.
 RUNWARE_API_KEY=replace_with_server_secret
-# Plain setting (in wrangler.toml): openai (default) or runware. Keep openai until the owner approves a Runware test.
-IMAGE_PROVIDER=openai
+# Plain settings (in wrangler.toml), one per pathway: openai (default) or runware. Production stays openai; staging points LOWMOD at runware.
+SFW_IMAGE_PROVIDER=openai
+LOWMOD_IMAGE_PROVIDER=openai

@@ -8,6 +8,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { createSceneImageService } from '../../src/scene-image-service.mjs';
 import { createOpenAIImageAdapter } from '../../src/openai-image-api.mjs';
 import { createRunwareImageAdapter } from '../../src/runware-image-api.mjs';
+import { selectRenderer, resolveImagePath, pathwayFor, ImagePathError } from './image-paths.mjs';
 import { ApiError, parseConfig, costFromUsage, dayKey, containsMinorSignal, sniffImage, firstNumber, normalizeOnboarding, KINDS, isKind, baseKind } from './common.mjs';
 import { screenUpload, screenOutput } from './safety.mjs';
 import { PREBUILT, PREBUILT_VERSION, refPlan, prebuiltScene, normalizePrebuilt } from './prebuilt-canon.mjs';
@@ -32,6 +33,13 @@ export class UserState extends DurableObject {
     ctx.blockConcurrencyWhile(async () => this.migrate());
   }
   get cfg() { return parseConfig(this.env); }
+  /** Admission-time check that this user's pathway can run (key present, no masked edit on Runware). Explicit 503 code, no fallback. */
+  assertPathReady(hasMask) {
+    try {
+      const pathway = pathwayFor({ surface: 'sfw', moderationMode: this.echoModeration().mode, allowLowModeration: this.env.ECHO_LOW_MODERATION !== 'false' });
+      resolveImagePath(this.env, { pathway, hasMask, devMock: this.devMock });
+    } catch (e) { if (e instanceof ImagePathError) throw new ApiError(503, e.code, { pathway: e.pathway }); throw e; }
+  }
   get devMock() { return this.env.DEV_BYPASS_AUTH === 'true' && !!this.env.OPENAI_API_BASE; }
   get unlimited() { const o = String(this.env.OWNER_EMAIL || '').toLowerCase(); return !!o && this.meta('email') === o && this.env.OWNER_UNLIMITED !== 'false'; }
   get ledger() { return this.env.LEDGER.get(this.env.LEDGER.idFromName('global')); }
@@ -265,7 +273,7 @@ export class UserState extends DurableObject {
       return { ...this.jobView(prior.id), replay: true };
     }
     if (!cfg.generationEnabled) throw new ApiError(503, 'GENERATION_PAUSED');
-    if (!this.env.OPENAI_API_KEY && !this.devMock) throw new ApiError(503, 'OPENAI_KEY_MISSING');
+    this.assertPathReady(p.kind === PREBUILT_KIND && p.mode === 'garment');
     if (kind !== PREBUILT_KIND && this.accepted(kind) && !this.unlimited) throw new ApiError(409, 'ALREADY_ACCEPTED');
     const last = this.meta('lastSubmitAt', 0);
     if (last && now - last < cfg.minSubmitIntervalMs) throw new ApiError(429, 'TOO_SOON', { retryAfterMs: cfg.minSubmitIntervalMs - (now - last) });
@@ -548,7 +556,7 @@ export class UserState extends DurableObject {
     const prior = this.one('SELECT id,hash FROM jobs WHERE idem=?', p.idempotencyKey);
     if (prior) { if (prior.hash !== hash) throw new ApiError(409, 'IDEMPOTENCY_CONFLICT'); return { ...this.jobView(prior.id), replay: true }; }   // same key -> same job: no second request, no second use
     if (!cfg.generationEnabled) throw new ApiError(503, 'GENERATION_PAUSED');
-    if (!this.env.OPENAI_API_KEY && !this.devMock) throw new ApiError(503, 'OPENAI_KEY_MISSING');
+    this.assertPathReady(false);
     const last = this.meta('lastSubmitAt', 0);
     if (last && now - last < cfg.minSubmitIntervalMs) throw new ApiError(429, 'TOO_SOON', { retryAfterMs: cfg.minSubmitIntervalMs - (now - last) });
     if (this.one("SELECT COUNT(*) n FROM jobs WHERE state IN ('created','working')").n >= cfg.maxQueuedUser) throw new ApiError(429, 'TOO_MANY_QUEUED');
@@ -717,22 +725,10 @@ export class UserState extends DurableObject {
       },
       logger: { error: (d) => self.logFailure(jobId, d) },
       openaiImage: async (args) => {
-        // Provider routing. OpenAI is the default and the fallback. Runware (same GPT-Image 2.6 Sunburst model) is used only when
-        // IMAGE_PROVIDER=runware AND its key is set; masked edits always stay on OpenAI because the mask semantics differ.
-        const useRunware = self.env.IMAGE_PROVIDER === 'runware' && !!self.env.RUNWARE_API_KEY && !args.mask;
-        const allowLow = self.env.ECHO_LOW_MODERATION !== 'false';
-        const render = useRunware
-          ? createRunwareImageAdapter({
-              apiKey: self.env.RUNWARE_API_KEY, allowLowModeration: allowLow,
-              ...(self.env.RUNWARE_MODEL ? { model: self.env.RUNWARE_MODEL } : {}),
-              ...(self.devMock && self.env.RUNWARE_API_BASE ? { apiRoot: self.env.RUNWARE_API_BASE } : {})
-            })
-          : createOpenAIImageAdapter({
-              apiKey: self.env.OPENAI_API_KEY || (self.devMock ? 'mock-key' : undefined), model: cfg.model, allowLowModeration: allowLow,
-              ...(self.devMock ? { apiRoot: self.env.OPENAI_API_BASE } : {})
-            });
+        // Separate pathways (src/image-paths.mjs): sfw and lowmod each pick their own provider; no cross-provider fallback.
+        const sel = selectRenderer(self.env, args, { factories: { openai: createOpenAIImageAdapter, runware: createRunwareImageAdapter }, devMock: self.devMock, openaiModel: cfg.model, quality: cfg.quality, size: cfg.size, moderationMode: p.moderationMode });
         usedProvider = true;
-        const result = await render({ ...args, quality: cfg.quality, size: args.size || cfg.size, moderationMode: p.moderationMode });
+        const result = await sel.call(args);
         // Runware returns the exact USD price per call; OpenAI returns token usage that we price from configured rates.
         let usd = Number.isFinite(result.costUsd) ? result.costUsd : costFromUsage(result.usage, cfg.rates); const estimated = usd === null;
         if (estimated) usd = cfg.estUsdPerCall;

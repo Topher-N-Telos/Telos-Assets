@@ -1,0 +1,68 @@
+/**
+ * Rendering pathways. Each pathway has its OWN provider setting, so enabling one can never change another.
+ *
+ *   sfw     every render that is not low-moderation          SFW_IMAGE_PROVIDER      (default: openai)
+ *   lowmod  renders that run with low moderation             LOWMOD_IMAGE_PROVIDER   (default: openai)
+ *
+ * A pathway is chosen from server-side facts only (trusted surface, the per-user moderation mode snapshotted on the job,
+ * the deployment switch ECHO_LOW_MODERATION); nothing the browser sends can move a job to another pathway.
+ *
+ * Rules (each one is tested in test/unit/image-paths.test.mjs):
+ *  - Unset means OpenAI, exactly the pre-Runware behavior. Only the literal values "openai" and "runware" are accepted.
+ *  - There is NO fallback between providers. A pathway pointed at Runware that cannot run (missing key, masked edit,
+ *    bad value) throws a coded error; the job fails, the allotment hold is released, and nothing is sent to OpenAI.
+ *  - A pathway pointed at OpenAI never touches the Runware adapter or key, and vice versa.
+ */
+export const PATHWAYS = Object.freeze(['sfw', 'lowmod']);
+export const PROVIDERS = Object.freeze(['openai', 'runware']);
+export const PATHWAY_VAR = Object.freeze({ sfw: 'SFW_IMAGE_PROVIDER', lowmod: 'LOWMOD_IMAGE_PROVIDER' });
+
+export class ImagePathError extends Error {
+  constructor(code, pathway) { super(code); this.code = code; this.pathway = pathway; }
+}
+
+/** Same condition the adapters use to decide that moderation is 'low' (so the pathway matches what is actually sent). */
+export function pathwayFor({ surface, moderationMode, allowLowModeration }) {
+  return allowLowModeration === true && (surface === 'adult' || moderationMode === 'low') ? 'lowmod' : 'sfw';
+}
+
+export function providerFor(env, pathway) {
+  if (!PATHWAYS.includes(pathway)) throw new ImagePathError('IMAGE_PATH_UNKNOWN', pathway);
+  const raw = env?.[PATHWAY_VAR[pathway]];
+  if (raw === undefined || raw === null || raw === '') return 'openai';
+  if (!PROVIDERS.includes(raw)) throw new ImagePathError('IMAGE_PATH_PROVIDER_INVALID', pathway);
+  return raw;
+}
+
+/** Everything that can be known before any provider is called. Throws ImagePathError; never falls back. */
+export function resolveImagePath(env, { pathway, hasMask = false, devMock = false }) {
+  const provider = providerFor(env, pathway);
+  if (provider === 'runware') {
+    if (!env.RUNWARE_API_KEY) throw new ImagePathError('IMAGE_PATH_RUNWARE_KEY_MISSING', pathway);
+    if (hasMask) throw new ImagePathError('IMAGE_PATH_RUNWARE_MASK_UNSUPPORTED', pathway);
+  } else if (!env.OPENAI_API_KEY && !devMock) {
+    throw new ImagePathError('OPENAI_KEY_MISSING', pathway);
+  }
+  return { pathway, provider };
+}
+
+/**
+ * Build the renderer for one call. `factories` = { openai(opts), runware(opts) } (the real adapter constructors in production,
+ * fakes in tests). Only the chosen provider's factory is ever invoked.
+ */
+export function selectRenderer(env, args, { factories, devMock = false, openaiModel, quality, size, moderationMode }) {
+  const allowLowModeration = env.ECHO_LOW_MODERATION !== 'false';
+  const pathway = pathwayFor({ surface: args.surface, moderationMode, allowLowModeration });
+  const { provider } = resolveImagePath(env, { pathway, hasMask: !!args.mask, devMock });
+  const render = provider === 'runware'
+    ? factories.runware({
+        apiKey: env.RUNWARE_API_KEY, allowLowModeration,
+        ...(env.RUNWARE_MODEL ? { model: env.RUNWARE_MODEL } : {}),
+        ...(devMock && env.RUNWARE_API_BASE ? { apiRoot: env.RUNWARE_API_BASE } : {})
+      })
+    : factories.openai({
+        apiKey: env.OPENAI_API_KEY || (devMock ? 'mock-key' : undefined), model: openaiModel, allowLowModeration,
+        ...(devMock ? { apiRoot: env.OPENAI_API_BASE } : {})
+      });
+  return { pathway, provider, render, call: (a) => render({ ...a, quality, size: a.size || size, moderationMode }) };
+}

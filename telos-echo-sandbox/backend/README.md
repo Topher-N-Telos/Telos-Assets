@@ -20,13 +20,26 @@ Canon: `src/prebuilt-canon.mjs` (locked looks + which reference files per form).
 `public/_refs` is never served to clients; the Worker copies the files into the caller's own Durable Object on first use (once per `PREBUILT_VERSION`; bump it when a reference or look changes).
 The server does NOT know relationship level, so the app must only request Æon's `human` form at LV51+ (Master 4.x Reveal Architecture).
 
-## Image provider (OpenAI default, Runware optional)
+## Rendering pathways (OpenAI default, Runware optional)
 
-Image calls go through one seam in `src/user-do.mjs` (`openaiImage`). By default every call uses OpenAI, exactly as before.
-To route calls through Runware (same GPT-Image 2.6 Sunburst model, hosted by Runware):
+Image calls go through `src/image-paths.mjs`. There are two independent pathways, each with its own setting; unset means OpenAI, exactly as before:
 
-- Secret: `RUNWARE_API_KEY` (`wrangler secret put RUNWARE_API_KEY`). Never put it in `wrangler.toml` or the client.
-- Setting: `IMAGE_PROVIDER = "runware"`. Unset or any other value means OpenAI. Optional `RUNWARE_MODEL` (default `openai:gpt-image@2.6-sunburst`).
-- Both providers stay configured: calls that carry an edit mask always go to OpenAI (Runware's mask semantics differ), so `OPENAI_API_KEY` is still required.
-- Moderation (`auto` / `low`) follows the same server-side rules on both providers. Runware also reports the real per-call USD cost, which the ledger uses instead of an estimate.
-- Adapter: `../src/runware-image-api.mjs`. Tests: `test/unit/runware.test.mjs` (mocked; no network, no spend).
+| Pathway | Used for | Setting |
+|---|---|---|
+| `sfw` | every render that is not low-moderation | `SFW_IMAGE_PROVIDER` = `openai` (default) or `runware` |
+| `lowmod` | renders that run with low moderation (allow-listed adult-beta accounts, `ECHO_LOW_MODERATION` on) | `LOWMOD_IMAGE_PROVIDER` = `openai` (default) or `runware` |
+
+- The pathway is chosen on the server from trusted facts only; nothing the browser sends can move a job.
+- **No fallback.** A pathway set to `runware` without `RUNWARE_API_KEY`, or given a masked edit (garment mode), fails with an explicit coded error (`IMAGE_PATH_RUNWARE_KEY_MISSING`, `IMAGE_PATH_RUNWARE_MASK_UNSUPPORTED`; bad values give `IMAGE_PATH_PROVIDER_INVALID`). At admission this is a 503; at render time the job fails and the hold is released. Nothing is sent to the other provider.
+- Production keeps both pathways on `openai` in `wrangler.toml`. Having a Runware key set changes nothing unless a pathway points at it.
+- Secret: `RUNWARE_API_KEY` (Cloudflare secret only). Optional `RUNWARE_MODEL` (default `openai:gpt-image@2.6-sunburst`). Runware reports the real per-call USD cost, which the ledger uses instead of an estimate.
+- Adapter: `../src/runware-image-api.mjs`. Tests (mocked, no network, no spend): `test/unit/runware.test.mjs`, `test/unit/image-paths.test.mjs`.
+
+### Staging (`--env staging`)
+
+`wrangler.toml` defines `[env.staging]`: a separate Worker `telos-echo-api-staging` with its own Durable Objects (its own data and ledger), its own secrets, `GENERATION_ENABLED=false` (nothing can call a provider until the owner turns it on), 1 call per user per day, and the `lowmod` pathway on Runware. The production Worker is not touched by it.
+
+1. Deploy once: `npx wrangler deploy --env staging` (creates the Worker; it is inert and locked behind login until step 3).
+2. Cloudflare dashboard > Workers & Pages > `telos-echo-api-staging` > Settings > Variables and Secrets > Add, type **Secret**: `RUNWARE_API_KEY` (development key), plus `OWNER_EMAIL`, `ALLOWED_EMAILS` (owner only), `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`.
+3. Zero Trust > Access > Applications: add a separate self-hosted application for the staging URL (email one-time PIN, owner email only); copy its AUD tag into `ACCESS_AUD`.
+4. Only after the owner approves a test: set `GENERATION_ENABLED` to `true` on the staging Worker (one low-quality image first).
