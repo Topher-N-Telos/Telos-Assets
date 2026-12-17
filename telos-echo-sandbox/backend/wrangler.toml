@@ -29,7 +29,7 @@ class_name = "Ledger"
 tag = "v1"
 new_sqlite_classes = ["UserState", "Ledger"]
 
-# Non-secret settings. Secrets (OPENAI_API_KEY, OWNER_EMAIL, ALLOWED_EMAILS, ACCESS_TEAM_DOMAIN, ACCESS_AUD)
+# Non-secret settings. Secrets (OPENAI_API_KEY, RUNWARE_API_KEY, OWNER_EMAIL, ALLOWED_EMAILS, ACCESS_TEAM_DOMAIN, ACCESS_AUD)
 # are set in the Cloudflare dashboard / `wrangler secret put` and never live in this file.
 # DEV_BYPASS_AUTH must never be set here.
 [vars]
@@ -40,3 +40,8 @@ FREE_AVATAR_GENERATIONS = "2"
 FREE_TELO_GENERATIONS = "2"
 FREE_PREBUILT_GENERATIONS = "6"
 TIME_ZONE = "America/Detroit"
+
+# Image provider switch. "openai" = the existing pipeline (default). Runware is used ONLY when this is "runware" AND the
+# RUNWARE_API_KEY secret exists. Do not change to "runware" without the owner's approval: it routes every non-masked render
+# (SFW included) through Runware, not just new work.
+IMAGE_PROVIDER = "openai"

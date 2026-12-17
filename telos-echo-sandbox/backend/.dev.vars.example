@@ -1,0 +1,9 @@
+# Local testing only. Copy to .dev.vars (git-ignored). Never put a real key in a file you share or commit.
+# Production secrets are set in Cloudflare (see README "Image provider"), not here.
+DEV_BYPASS_AUTH=true
+OWNER_EMAIL=you@example.com
+OPENAI_API_BASE=http://127.0.0.1:8799/v1
+# Runware: leave unset for normal local runs. For a MOCK run only, point at a local mock server (no real key, no spend):
+# IMAGE_PROVIDER=runware
+# RUNWARE_API_KEY=mock-key
+# RUNWARE_API_BASE=http://127.0.0.1:8798/v1
