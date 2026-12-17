@@ -19,7 +19,10 @@
  *         real age-verification result when that exists).
  *    Either one missing is an explicit error; nothing is rendered and nothing is sent to another provider.
  *  - Runware output flagged NSFW by the provider is rejected on the sfw pathway.
+ *  - Runware may NOT serve the sfw pathway until a real output screener is registered and selected (safety.mjs OUTPUT_SCREENERS).
  */
+import { outputScreeningActive } from './safety.mjs';
+
 export const PATHWAYS = Object.freeze(['sfw', 'lowmod']);
 export const PROVIDERS = Object.freeze(['openai', 'runware']);
 export const PATHWAY_VAR = Object.freeze({ sfw: 'SFW_IMAGE_PROVIDER', lowmod: 'LOWMOD_IMAGE_PROVIDER' });
@@ -42,11 +45,12 @@ export function providerFor(env, pathway) {
 }
 
 /** Everything that can be known before any provider is called. Throws ImagePathError; never falls back. */
-export function resolveImagePath(env, { pathway, hasMask = false, devMock = false, adultAuthorized = false }) {
+export function resolveImagePath(env, { pathway, hasMask = false, devMock = false, adultAuthorized = false, screeningActive = outputScreeningActive(env) }) {
   const provider = providerFor(env, pathway);
   if (provider === 'runware') {
     if (!env.RUNWARE_API_KEY) throw new ImagePathError('IMAGE_PATH_RUNWARE_KEY_MISSING', pathway);
     if (hasMask) throw new ImagePathError('IMAGE_PATH_RUNWARE_MASK_UNSUPPORTED', pathway);
+    if (pathway === 'sfw' && screeningActive !== true) throw new ImagePathError('IMAGE_PATH_RUNWARE_SFW_SCREENING_REQUIRED', pathway);
     if (pathway === 'lowmod') {
       if (env.RUNWARE_ADULT_PATH_AUTHORIZED !== 'true') throw new ImagePathError('IMAGE_PATH_RUNWARE_ADULT_NOT_AUTHORIZED', pathway);
       if (adultAuthorized !== true) throw new ImagePathError('IMAGE_PATH_USER_ADULT_NOT_AUTHORIZED', pathway);
@@ -61,10 +65,10 @@ export function resolveImagePath(env, { pathway, hasMask = false, devMock = fals
  * Build the renderer for one call. `factories` = { openai(opts), runware(opts) } (the real adapter constructors in production,
  * fakes in tests). Only the chosen provider's factory is ever invoked.
  */
-export function selectRenderer(env, args, { factories, devMock = false, openaiModel, quality, size, moderationMode, adultAuthorized = false }) {
+export function selectRenderer(env, args, { factories, devMock = false, openaiModel, quality, size, moderationMode, adultAuthorized = false, screeningActive = outputScreeningActive(env) }) {
   const allowLowModeration = env.ECHO_LOW_MODERATION !== 'false';
   const pathway = pathwayFor({ surface: args.surface, moderationMode, allowLowModeration });
-  const { provider } = resolveImagePath(env, { pathway, hasMask: !!args.mask, devMock, adultAuthorized });
+  const { provider } = resolveImagePath(env, { pathway, hasMask: !!args.mask, devMock, adultAuthorized, screeningActive });
   const render = provider === 'runware'
     ? factories.runware({
         apiKey: env.RUNWARE_API_KEY, allowLowModeration,
@@ -77,7 +81,13 @@ export function selectRenderer(env, args, { factories, devMock = false, openaiMo
       });
   const call = async (a) => {
     const result = await render({ ...a, quality, size: a.size || size, moderationMode });
-    if (provider === 'runware' && pathway === 'sfw' && result?.providerNsfwFlag === true) throw new Error('IMAGE_PROVIDER_CONTENT_FLAGGED');
+    if (provider === 'runware' && pathway === 'sfw' && result?.providerNsfwFlag === true) {
+      // The output was generated and billed, then withheld. Carry the price (or its absence) so the ledger can book it; bytes are dropped here.
+      const e = new Error('IMAGE_PROVIDER_CONTENT_FLAGGED');
+      const known = Number.isFinite(result.costUsd);
+      e.runware = { taskUUID: result.taskUUID ?? null, model: result.model ?? null, providerCode: null, costKind: known ? 'billed' : 'unknown', costUsd: known ? result.costUsd : null };
+      throw e;
+    }
     return result;
   };
   return { pathway, provider, render, call };

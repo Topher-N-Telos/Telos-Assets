@@ -52,9 +52,21 @@ export function classifyRunwareError(errors, status) {
   return `IMAGE_PROVIDER_HTTP_${status}`;
 }
 
-function providerError(status, diagnostic, errors) {
+/**
+ * Cost certainty for a failed call, so accounting can tell "nothing was charged" from "we cannot know":
+ *  - 'zero'    : Runware documents these as uncharged (pre-generation block, provider moderation refusal) or the request never reached
+ *                generation (bad key, any 4xx).
+ *  - 'unknown' : the request may have been processed (5xx, timeout, dropped connection, empty or unparsable reply).
+ */
+export function failureCostKind(label, status) {
+  if (label === 'IMAGE_PROVIDER_AUTH_FAILED' || label === 'IMAGE_PROVIDER_REQUEST_BLOCKED' || label === 'IMAGE_PROVIDER_REFUSED_CONTENT') return 'zero';
+  return Number.isInteger(status) && status >= 400 && status < 500 ? 'zero' : 'unknown';
+}
+
+function providerError(status, diagnostic, errors, meta = {}) {
   const label = classifyRunwareError(errors, status);
   const e = new Error(label);
+  e.runware = { taskUUID: meta.taskUUID ?? null, model: meta.model ?? null, providerCode: String((Array.isArray(errors) ? errors[0]?.code : '') ?? '') || null, costKind: failureCostKind(label, status), costUsd: failureCostKind(label, status) === 'zero' ? 0 : null };
   e.status = status;
   e.retryable = label.startsWith('IMAGE_PROVIDER_HTTP_') && (status === 429 || status >= 500);
   e.providerDiagnostic = String(diagnostic ?? '').slice(0, 700);   // private server logs only, never shown to users
@@ -117,22 +129,30 @@ export function createRunwareImageAdapter({
       ...(refs.length ? { inputs: { referenceImages: refs } } : {})
     };
 
-    const response = await fetchFn(apiRoot, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify([task]),
-      signal: AbortSignal.timeout(timeoutMs)
-    });
-    const text = await response.text().catch(() => '');
+    const meta = { taskUUID: task.taskUUID, model };
+    let response, text;
+    try {
+      response = await fetchFn(apiRoot, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify([task]),
+        signal: AbortSignal.timeout(timeoutMs)
+      });
+      text = await response.text().catch(() => '');
+    } catch (err) {   // sent but no usable answer (timeout, dropped connection): the provider may have processed it, so the cost is UNKNOWN, not zero
+      try { err.runware = { ...meta, providerCode: null, costKind: 'unknown', costUsd: null }; } catch { /* frozen error */ }
+      throw err;
+    }
     let payload = null;
     try { payload = JSON.parse(text); } catch { /* handled below */ }
-    if (!response.ok) throw providerError(response.status, text, payload?.errors);   // never return raw provider errors/prompts to end users
-    if (!payload) throw providerError(502, 'non-JSON body');
-    if (Array.isArray(payload?.errors) && payload.errors.length) throw providerError(Number(payload.errors[0]?.status) || 400, JSON.stringify(payload.errors), payload.errors);
+    if (!response.ok) throw providerError(response.status, text, payload?.errors, meta);   // never return raw provider errors/prompts to end users
+    if (!payload) throw providerError(502, 'non-JSON body', undefined, meta);
+    if (Array.isArray(payload?.errors) && payload.errors.length) throw providerError(Number(payload.errors[0]?.status) || 400, JSON.stringify(payload.errors), payload.errors, meta);
     const item = Array.isArray(payload?.data) ? payload.data.find((d) => d?.taskUUID === task.taskUUID) ?? payload.data[0] : null;
     const bytes = bytesFromItem(item);
-    if (!bytes || !bytes.length) throw new Error('IMAGE_PROVIDER_EMPTY_RESULT');
+    if (!bytes || !bytes.length) { const e = new Error('IMAGE_PROVIDER_EMPTY_RESULT'); e.runware = { ...meta, providerCode: null, costKind: 'unknown', costUsd: null }; throw e; }
     return {
+      taskUUID: task.taskUUID,
       bytes, mime: 'image/png', usage: null,
       costUsd: Number.isFinite(item.cost) ? item.cost : null,
       provider: 'runware', model, moderation,

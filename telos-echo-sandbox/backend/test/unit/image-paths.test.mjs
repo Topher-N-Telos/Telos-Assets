@@ -15,7 +15,7 @@ function fakes() {
   const mk = (name) => (opts) => { log.built.push({ name, opts }); return async (a) => { log.called.push({ name, a }); return { bytes: Buffer.from([1]), mime: 'image/png', model: name }; }; };
   return { log, factories: { openai: mk('openai'), runware: mk('runware') } };
 }
-const sel = (env, args, extra = {}) => { const f = fakes(); const r = selectRenderer(env, args, { factories: f.factories, openaiModel: 'm', quality: 'high', size: '1024x1536', moderationMode: 'auto', ...extra }); return { r, ...f }; };
+const sel = (env, args, extra = {}) => { const f = fakes(); const r = selectRenderer(env, args, { screeningActive: true, factories: f.factories, openaiModel: 'm', quality: 'high', size: '1024x1536', moderationMode: 'auto', ...extra }); return { r, ...f }; };
 
 test('defaults: with nothing configured every pathway is OpenAI (pre-Runware behavior)', async () => {
   for (const pw of PATHWAYS) assert.equal(providerFor({}, pw), 'openai');
@@ -106,7 +106,7 @@ test('a provider failure surfaces as that provider\'s own error; the other provi
     openai: () => { built.push('openai'); return async () => ({ bytes: Buffer.from([1]), mime: 'image/png' }); },
     runware: () => { built.push('runware'); return async () => { const e = new Error('IMAGE_PROVIDER_HTTP_429'); e.retryable = true; throw e; }; }
   };
-  const r = selectRenderer({ ...OK, ...ADULT, LOWMOD_IMAGE_PROVIDER: 'runware' }, { surface: 'sfw' }, { factories, moderationMode: 'low', adultAuthorized: true, quality: 'high', size: '1024x1536' });
+  const r = selectRenderer({ ...OK, ...ADULT, LOWMOD_IMAGE_PROVIDER: 'runware' }, { surface: 'sfw' }, { screeningActive: true, factories, moderationMode: 'low', adultAuthorized: true, quality: 'high', size: '1024x1536' });
   await assert.rejects(r.call({ surface: 'sfw', prompt: 'x' }), /IMAGE_PROVIDER_HTTP_429/);
   assert.deepEqual(built, ['runware']);
 });
@@ -121,7 +121,7 @@ test('real adapters, mocked network: the Runware pathway hits only api.runware.a
   };
   const factories = { openai: (o) => createOpenAIImageAdapter({ ...o, fetchFn }), runware: (o) => createRunwareImageAdapter({ ...o, fetchFn }) };
   const env = { ...OK, ...ADULT, LOWMOD_IMAGE_PROVIDER: 'runware' };
-  const run = (moderationMode) => selectRenderer(env, { surface: 'sfw' }, { factories, moderationMode, adultAuthorized: true, quality: 'low', size: '1024x1024', openaiModel: 'm' }).call({ surface: 'sfw', prompt: 'x' });
+  const run = (moderationMode) => selectRenderer(env, { surface: 'sfw' }, { screeningActive: true, factories, moderationMode, adultAuthorized: true, quality: 'low', size: '1024x1024', openaiModel: 'm' }).call({ surface: 'sfw', prompt: 'x' });
   await run('auto'); await run('low');
   assert.deepEqual(hosts, ['api.openai.com', 'api.runware.ai']);
 });
@@ -131,7 +131,7 @@ test('Runware sends moderation low only under the same conditions as OpenAI', as
   const fetchFn = async (url, init) => { const t = JSON.parse(init.body)[0]; seen.push(t.settings.moderation); return new Response(JSON.stringify({ data: [{ taskUUID: t.taskUUID, imageBase64Data: Buffer.from([1, 2]).toString('base64') }] })); };
   const factories = { openai: () => { throw new Error('must not build'); }, runware: (o) => createRunwareImageAdapter({ ...o, fetchFn }) };
   const env = { ...OK, ...ADULT, SFW_IMAGE_PROVIDER: 'runware', LOWMOD_IMAGE_PROVIDER: 'runware' };
-  const go = (e, m) => selectRenderer(e, { surface: 'sfw' }, { factories, moderationMode: m, adultAuthorized: true, quality: 'low', size: '1024x1024' }).call({ surface: 'sfw', prompt: 'x' });
+  const go = (e, m) => selectRenderer(e, { surface: 'sfw' }, { screeningActive: true, factories, moderationMode: m, adultAuthorized: true, quality: 'low', size: '1024x1024' }).call({ surface: 'sfw', prompt: 'x' });
   await go(env, 'auto'); await go(env, 'low'); await go({ ...env, ECHO_LOW_MODERATION: 'false' }, 'low');
   assert.deepEqual(seen, ['auto', 'low', 'auto']);
 });
@@ -139,7 +139,7 @@ test('Runware sends moderation low only under the same conditions as OpenAI', as
 test('adult authorization: lowmod->runware needs the deployment flag AND the per-user adult authorization, not just low moderation', () => {
   const env = { ...OK, LOWMOD_IMAGE_PROVIDER: 'runware' };
   const f = fakes();
-  const go = (e, extra) => selectRenderer(e, { surface: 'sfw' }, { factories: f.factories, moderationMode: 'low', ...extra });
+  const go = (e, extra) => selectRenderer(e, { surface: 'sfw' }, { screeningActive: true, factories: f.factories, moderationMode: 'low', ...extra });
   // low moderation alone is not enough
   assert.throws(() => go(env, { adultAuthorized: true }), /IMAGE_PATH_RUNWARE_ADULT_NOT_AUTHORIZED/);
   assert.throws(() => go({ ...env, RUNWARE_ADULT_PATH_AUTHORIZED: 'false' }, { adultAuthorized: true }), /IMAGE_PATH_RUNWARE_ADULT_NOT_AUTHORIZED/);
@@ -161,9 +161,9 @@ test('adult authorization is not required for, and does not change, the existing
 
 test('provider moderation: an NSFW flag from Runware on the sfw pathway rejects the render (job fails, hold released)', async () => {
   const factories = { openai: () => { throw new Error('must not build'); }, runware: () => async () => ({ bytes: Buffer.from([1]), mime: 'image/png', providerNsfwFlag: true }) };
-  const r = selectRenderer({ ...OK, SFW_IMAGE_PROVIDER: 'runware' }, { surface: 'sfw' }, { factories, moderationMode: 'auto' });
+  const r = selectRenderer({ ...OK, SFW_IMAGE_PROVIDER: 'runware' }, { surface: 'sfw' }, { screeningActive: true, factories, moderationMode: 'auto' });
   await assert.rejects(r.call({ surface: 'sfw', prompt: 'x' }), /^Error: IMAGE_PROVIDER_CONTENT_FLAGGED$/);
-  const ok = selectRenderer({ ...OK, SFW_IMAGE_PROVIDER: 'runware' }, { surface: 'sfw' }, { factories: { ...factories, runware: () => async () => ({ bytes: Buffer.from([1]), providerNsfwFlag: false }) }, moderationMode: 'auto' });
+  const ok = selectRenderer({ ...OK, SFW_IMAGE_PROVIDER: 'runware' }, { surface: 'sfw' }, { screeningActive: true, factories: { ...factories, runware: () => async () => ({ bytes: Buffer.from([1]), providerNsfwFlag: false }) }, moderationMode: 'auto' });
   assert.equal((await ok.call({ surface: 'sfw', prompt: 'x' })).providerNsfwFlag, false);
 });
 
@@ -171,7 +171,7 @@ test('provider moderation: the Runware request never disables provider safety (n
   let task;
   const fetchFn = async (url, init) => { task = JSON.parse(init.body)[0]; return new Response(JSON.stringify({ data: [{ taskUUID: task.taskUUID, imageBase64Data: Buffer.from([1, 2]).toString('base64') }] })); };
   const factories = { openai: () => { throw new Error('x'); }, runware: (o) => createRunwareImageAdapter({ ...o, fetchFn }) };
-  await selectRenderer({ ...OK, SFW_IMAGE_PROVIDER: 'runware' }, { surface: 'sfw' }, { factories, moderationMode: 'auto', quality: 'low', size: '1024x1024' }).call({ surface: 'sfw', prompt: 'x' });
+  await selectRenderer({ ...OK, SFW_IMAGE_PROVIDER: 'runware' }, { surface: 'sfw' }, { screeningActive: true, factories, moderationMode: 'auto', quality: 'low', size: '1024x1024' }).call({ surface: 'sfw', prompt: 'x' });
   assert.equal(task.settings.moderation, 'auto');
   const body = JSON.stringify(task);
   for (const k of ['checkContent', 'blockContent', 'safety', 'NSFW', 'disableSafety']) assert.ok(!body.includes(k), k);
@@ -183,7 +183,7 @@ test('a provider content refusal is a coded failure with no retry, no reworded p
     openai: () => { openaiBuilt++; return async () => ({ bytes: Buffer.from([1]) }); },
     runware: () => async () => { runwareCalls++; const e = new Error('IMAGE_PROVIDER_HTTP_400'); e.retryable = false; throw e; }
   };
-  const r = selectRenderer({ ...OK, SFW_IMAGE_PROVIDER: 'runware' }, { surface: 'sfw' }, { factories, moderationMode: 'auto' });
+  const r = selectRenderer({ ...OK, SFW_IMAGE_PROVIDER: 'runware' }, { surface: 'sfw' }, { screeningActive: true, factories, moderationMode: 'auto' });
   await assert.rejects(r.call({ surface: 'sfw', prompt: 'x' }), /IMAGE_PROVIDER_HTTP_400/);
   assert.equal(runwareCalls, 1); assert.equal(openaiBuilt, 0);
 });

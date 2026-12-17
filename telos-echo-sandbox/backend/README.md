@@ -60,3 +60,14 @@ Image calls go through `src/image-paths.mjs`. There are two independent pathways
 The Worker also verifies the Access token itself (signature, team, and the staging AUD) and refuses every request with 503 `AUTH_NOT_CONFIGURED` until the Access secrets exist, so it is closed even if the Access application is missing.
 
 **Adult experience gate.** `lowmod` on Runware needs two separate authorizations: the deployment flag `RUNWARE_ADULT_PATH_AUTHORIZED=true` (set only after Runware confirms its moderation review workflow) and the per-user adult authorization snapshotted on the job (adult-beta allowlist today; the real age-verification result later). A low-moderation setting alone never selects Runware.
+
+## Moderation register and Runware accounting (owner-only)
+
+- `GET /api/_admin/user/<email>/moderation` lists every moderation decision (provider refusal, provider-flagged output, screening rejection) with provider task id, timestamp,
+  request fingerprint, attempt number and cost kind. `POST /api/_admin/user/<email>/dispute` appends a dispute entry (`opened`, `submitted_to_provider`, `provider_upheld`,
+  `provider_overturned`, `withdrawn`) with a note. Both tables are append-only; retries and outcomes add rows, they never overwrite. No imagery and no prompt text are stored.
+- The register records and never releases: nothing in the render path reads it, and there is no "release" status. Provider refusals and NSFW-flag rejection stay enforced.
+- Cost kinds: `zero` (certain: documented-uncharged refusal or 4xx), `billed` (provider-reported price), `unknown` (5xx, timeout, empty reply, or a billed result with no price).
+  Unknown is booked at `EST_USD_PER_CALL` and marked estimated, never as zero. One usage row per provider call (id = job + task id), so replays cannot double count.
+- Runware may not serve the SFW pathway until a real output screener is registered in `src/safety.mjs` (`OUTPUT_SCREENERS`, currently empty) and selected with
+  `OUTPUT_SCREENING_PROVIDER`; otherwise the job fails with `IMAGE_PATH_RUNWARE_SFW_SCREENING_REQUIRED`. The OpenAI SFW pipeline is unchanged.

@@ -7,10 +7,11 @@
 import { DurableObject } from 'cloudflare:workers';
 import { createSceneImageService } from '../../src/scene-image-service.mjs';
 import { createOpenAIImageAdapter } from '../../src/openai-image-api.mjs';
-import { createRunwareImageAdapter } from '../../src/runware-image-api.mjs';
+import { createRunwareImageAdapter, RUNWARE_DEFAULT_MODEL } from '../../src/runware-image-api.mjs';
 import { selectRenderer, resolveImagePath, pathwayFor, ImagePathError } from './image-paths.mjs';
 import { ApiError, parseConfig, costFromUsage, dayKey, containsMinorSignal, sniffImage, firstNumber, normalizeOnboarding, KINDS, isKind, baseKind } from './common.mjs';
 import { screenUpload, screenOutput } from './safety.mjs';
+import { SCHEMA as MODERATION_SCHEMA, requestFingerprint, recordUsageOnce, recordEvent, appendDispute, listRegister, decisionForError } from './moderation-register.mjs';
 import { PREBUILT, PREBUILT_VERSION, refPlan, prebuiltScene, normalizePrebuilt } from './prebuilt-canon.mjs';
 import { STYLES, WORLD_IDS, WORLD_VISUAL, worldCanon, SUB_WORLDS, MARIS_DEEP_SPECIES, COLLAGE_COUNTS, COLLAGE_ROWS, MAX_ECHO_REFS, QUOTE_TTL_MS, skolPrices, priceFor, normalizeFormat, normalizeEcho, sizeFor, echoDirection, styleId, eligibleForLowModeration } from './echo.mjs';
 
@@ -43,6 +44,7 @@ export class UserState extends DurableObject {
   get devMock() { return this.env.DEV_BYPASS_AUTH === 'true' && !!this.env.OPENAI_API_BASE; }
   get unlimited() { const o = String(this.env.OWNER_EMAIL || '').toLowerCase(); return !!o && this.meta('email') === o && this.env.OWNER_UNLIMITED !== 'false'; }
   get ledger() { return this.env.LEDGER.get(this.env.LEDGER.idFromName('global')); }
+  get regDb() { return { run: (s, ...b) => this.run(s, ...b), one: (s, ...b) => this.one(s, ...b), q: (s, ...b) => this.q(s, ...b) }; }
   q(s, ...b) { return this.sql.exec(s, ...b).toArray(); }
   one(s, ...b) { return this.q(s, ...b)[0] ?? null; }
   run(s, ...b) { return this.sql.exec(s, ...b).rowsWritten; }
@@ -65,6 +67,7 @@ export class UserState extends DurableObject {
       'CREATE TABLE IF NOT EXISTS app_state(k TEXT PRIMARY KEY, v TEXT NOT NULL, updated_at INTEGER NOT NULL)',
       'CREATE TABLE IF NOT EXISTS quotes(id TEXT PRIMARY KEY, bind TEXT NOT NULL, amount INTEGER NOT NULL, state TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at INTEGER)'
     ]) this.sql.exec(s);
+    for (const s of MODERATION_SCHEMA) this.sql.exec(s);   // append-only moderation register (owner-only; see moderation-register.mjs)
   }
 
   // ---------- blobs ----------
@@ -144,6 +147,13 @@ export class UserState extends DurableObject {
         return json(this.me());
       }
       if (b === 'overview' && m === 'GET') return json({ email: this.meta('email'), ...this.me() });
+      // Moderation register: READ the history, or APPEND a dispute entry. Neither changes any job, image, allotment or provider decision.
+      if (b === 'moderation' && m === 'GET') return json({ email: this.meta('email'), events: listRegister(this.regDb) });
+      if (b === 'dispute' && m === 'POST') {
+        const j = await this.body(request);
+        try { return json({ ok: true, ...appendDispute(this.regDb, { eventId: String(j.eventId ?? ''), status: j.status, note: j.note ?? '' }) }); }
+        catch (e) { throw new ApiError(e.message === 'NOT_FOUND' ? 404 : 400, e.message === 'NOT_FOUND' ? 'NOT_FOUND' : 'FIELD_INVALID'); }
+      }
     }
     throw new ApiError(404, 'NOT_FOUND');
   }
@@ -651,7 +661,7 @@ export class UserState extends DurableObject {
     const sceneIntro = echo ? (p.format === 'collage' ? 'A multi-panel story collage on one canvas.' : 'A single scene image.') + ' Every person depicted is an adult (18 or over).' : pb ? pb.sceneIntro : face
       ? 'Face-detail close-up of ' + (p.kind === 'avatar' ? 'the user\'s own avatar' : 'the user\'s Telōsian companion') + ', the SAME person as the attached full-length reference: head and shoulders with the face filling most of the frame, calm neutral expression, soft even lighting, sharp skin, hair and eye detail, plain uncluttered background.'
       : 'Onboarding full-length reference image of ' + (p.kind === 'avatar' ? 'the user\'s own avatar' : 'the user\'s first Telōsian companion') + ': one person, the ENTIRE body visible from head to feet including footwear, standing upright and facing the camera in a relaxed neutral pose with arms slightly away from the body, centered with clear space around the figure, shown in their world against an uncluttered background that does not hide the silhouette.';
-    let usedProvider = false;
+    let usedProvider = false, lastRunwareCall = null;
 
     const service = createSceneImageService({
       scenes: { async getAuthorizedScene(uid, sid) {
@@ -723,13 +733,37 @@ export class UserState extends DurableObject {
           return screenOutput({ bytes }, self.env);   // plug-in point for likeness / public-figure screening (see safety.mjs)
         }
       },
-      logger: { error: (d) => self.logFailure(jobId, d) },
+      logger: { error: (d) => {
+        self.logFailure(jobId, d);
+        // Output screening rejected a generated (and billed) Runware image: record the decision; the usage row already exists, so no second booking.
+        if (d.code === 'IMAGE_FAILED_SAFEGUARDS_OR_FIDELITY' && lastRunwareCall) {
+          try { recordEvent(self.regDb, { jobId, taskUUID: lastRunwareCall.taskUUID, pathway: lastRunwareCall.pathway, provider: 'runware', model: lastRunwareCall.model, decision: 'screening_rejected', providerCode: null, fingerprint: lastRunwareCall.fingerprint, costKind: lastRunwareCall.costUsd === null ? 'unknown' : 'billed', costUsd: lastRunwareCall.costUsd }); } catch { /* register is best effort */ }
+        }
+      } },
       openaiImage: async (args) => {
         // Separate pathways (src/image-paths.mjs): sfw and lowmod each pick their own provider; no cross-provider fallback.
         const sel = selectRenderer(self.env, args, { factories: { openai: createOpenAIImageAdapter, runware: createRunwareImageAdapter }, devMock: self.devMock, openaiModel: cfg.model, quality: cfg.quality, size: cfg.size, moderationMode: p.moderationMode, adultAuthorized: p.adultAuthorized === true });
         usedProvider = true;
-        const result = await sel.call(args);
-        // Runware returns the exact USD price per call; OpenAI returns token usage that we price from configured rates.
+        const rw = sel.provider === 'runware';
+        const { idempotencyKey: _i, quoteId: _q, skolQuoted: _s, adultAuthorized: _a, moderationMode: _m, ...stableRequest } = p;   // what the user asked for, minus per-attempt tokens
+        const fp = rw ? await requestFingerprint({ basis: stableRequest, prompt: args.prompt, model: self.env.RUNWARE_MODEL || RUNWARE_DEFAULT_MODEL, size: args.size || cfg.size, quality: cfg.quality, surface: args.surface, pathway: sel.pathway, hasMask: !!args.mask, referenceImages: args.referenceImages ?? [] }) : null;
+        let result;
+        try { result = await sel.call(args); }
+        catch (e) {
+          if (rw && e?.runware) {   // a Runware call that produced no deliverable image: book what it cost (or that it is unknown) exactly once, record moderation decisions
+            const m = e.runware;
+            recordUsageOnce(self.regDb, { jobId, taskUUID: m.taskUUID, model: m.model, costKind: m.costKind, costUsd: m.costUsd, estimateUsd: cfg.estUsdPerCall });
+            const decision = decisionForError(e.message);
+            if (decision) recordEvent(self.regDb, { jobId, taskUUID: m.taskUUID, pathway: sel.pathway, provider: 'runware', model: m.model, decision, providerCode: m.providerCode, fingerprint: fp, costKind: m.costKind, costUsd: m.costUsd });
+          }
+          throw e;
+        }
+        if (rw) {
+          lastRunwareCall = { taskUUID: result.taskUUID ?? null, model: result.model, pathway: sel.pathway, fingerprint: fp, costUsd: Number.isFinite(result.costUsd) ? result.costUsd : null };
+          recordUsageOnce(self.regDb, { jobId, taskUUID: result.taskUUID, model: result.model, costKind: lastRunwareCall.costUsd === null ? 'unknown' : 'billed', costUsd: lastRunwareCall.costUsd, estimateUsd: cfg.estUsdPerCall });
+          return result;
+        }
+        // OpenAI (unchanged): token usage priced from configured rates.
         let usd = Number.isFinite(result.costUsd) ? result.costUsd : costFromUsage(result.usage, cfg.rates); const estimated = usd === null;
         if (estimated) usd = cfg.estUsdPerCall;
         self.run('INSERT INTO usage(id,job_id,ts,model,usd,estimated,raw) VALUES(?,?,?,?,?,?,?)', rid(), jobId, Date.now(), result.model, usd, estimated ? 1 : 0, JSON.stringify(result.usage ?? null));

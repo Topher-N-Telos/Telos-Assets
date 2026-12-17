@@ -39,7 +39,7 @@ test('refusal vs flagged: a refusal throws and returns no image; a flagged resul
 test('end to end through the router: refusal and flagged outcomes on the sfw pathway are both failures with distinct codes', async () => {
   const env = { OPENAI_API_KEY: 'o', RUNWARE_API_KEY: 'r', SFW_IMAGE_PROVIDER: 'runware' };
   const mk = (fetchFn) => ({ openai: () => { throw new Error('must not build'); }, runware: (o) => createRunwareImageAdapter({ ...o, fetchFn }) });
-  const go = (fetchFn) => selectRenderer(env, { surface: 'sfw' }, { factories: mk(fetchFn), moderationMode: 'auto', quality: 'low', size: '1024x1024' }).call({ surface: 'sfw', prompt: 'x' });
+  const go = (fetchFn) => selectRenderer(env, { surface: 'sfw' }, { screeningActive: true, factories: mk(fetchFn), moderationMode: 'auto', quality: 'low', size: '1024x1024' }).call({ surface: 'sfw', prompt: 'x' });
   assert.equal((await fail(go(j({ errors: [{ code: 'invalidProviderContent' }] })))).message, 'IMAGE_PROVIDER_REFUSED_CONTENT');
   assert.equal((await fail(go(async (u, init) => { const t = JSON.parse(init.body)[0]; return new Response(JSON.stringify({ data: [{ taskUUID: t.taskUUID, imageBase64Data: PNG, NSFWContent: true }] })); }))).message, 'IMAGE_PROVIDER_CONTENT_FLAGGED');
 });
