@@ -6,13 +6,15 @@
  */
 import { DurableObject } from 'cloudflare:workers';
 import { createSceneImageService } from '../../src/scene-image-service.mjs';
-import { createOpenAIImageAdapter } from '../../src/openai-image-api.mjs';
+import { createOpenAIImageAdapter, IMAGE_SIZES } from '../../src/openai-image-api.mjs';
 import { createRunwareImageAdapter, RUNWARE_DEFAULT_MODEL } from '../../src/runware-image-api.mjs';
 import { selectRenderer, resolveImagePath, pathwayFor, ImagePathError } from './image-paths.mjs';
 import { ApiError, parseConfig, costFromUsage, dayKey, containsMinorSignal, sniffImage, firstNumber, normalizeOnboarding, KINDS, isKind, baseKind } from './common.mjs';
 import { screenUpload, screenOutput } from './safety.mjs';
 import { sha256Hex } from './moderation-register.mjs';
-import { EXEC_SCHEMA, isPlannedJob, planAndStart, runRenderJob } from './render-exec.mjs';
+import { EXEC_SCHEMA, isPlannedJob, planAndStart, runRenderJob, startRenderJob, getRenderJob, listStages } from './render-exec.mjs';
+import { planRender, RenderPlanError } from './render-plan.mjs';
+import { getEntry } from './render-registry.mjs';
 import { SCHEMA as MODERATION_SCHEMA, requestFingerprint, recordUsageOnce, recordEvent, appendDispute, reconcileUsage, listRegister, decisionForError } from './moderation-register.mjs';
 import { TASK_SCHEMA, bindTaskStore, getTask, listTasks, dueTasks, openTaskForJob, earliestOpenWake, setDisposition, recordIntegrity, markUnrecoverable, markFailed } from './provider-tasks.mjs';
 import { PREBUILT, PREBUILT_VERSION, refPlan, prebuiltScene, normalizePrebuilt } from './prebuilt-canon.mjs';
@@ -158,6 +160,8 @@ export class UserState extends DurableObject {
         this.setMeta(`extra_${j.kind}`, this.meta(`extra_${j.kind}`, 0) + j.extra);
         return json(this.me());
       }
+      if (b === 'render' && m === 'POST' && !c) return json(await this.admitRender(await this.body(request)));
+      if (b === 'render' && m === 'GET' && c) return json(this.renderView(c));
       if (b === 'overview' && m === 'GET') return json({ email: this.meta('email'), ...this.me() });
       // Moderation register: READ the history, or APPEND a dispute entry. Neither changes any job, image, allotment or provider decision.
       if (b === 'moderation' && m === 'GET') return json({ email: this.meta('email'), events: listRegister(this.regDb), providerTasks: listTasks(this.regDb) });
@@ -861,8 +865,96 @@ export class UserState extends DurableObject {
   }
 
   /**
+   * OWNER-ONLY admission of a planned multi-stage render job (POST /api/_admin/user/<email>/render; the Worker forwards _admin routes only for the owner).
+   * Same sequence as every other job: idempotent replay, generation switch, path gates, rate limits, ledger reservation, job row, alarm.
+   * Body: { idempotencyKey, renderRequest:{pathway,role,modelId?,provider?,usesMask?,extraStages?:[{role,trigger,modelId?,provider?,usesMask?}]},
+   *         stageRequests:[{prompt,surface?,size?,maskPngBase64?}] } with one stageRequest per stage. Nothing here activates a model: planning only
+   * accepts models that are ACTIVE in the render registry, and every stage is authorized again when it runs.
+   */
+  async admitRender(body) {
+    const cfg = this.cfg, now = Date.now();
+    const bad = (field) => new ApiError(400, 'FIELD_INVALID', { field });
+    const obj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+    const only = (o, keys, field) => { for (const k of Object.keys(o)) if (!keys.includes(k)) throw bad(`${field}.${k}`); };
+    if (!obj(body)) throw bad('body');
+    only(body, ['idempotencyKey', 'renderRequest', 'stageRequests'], 'body');
+    const idem = body.idempotencyKey;
+    if (typeof idem !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(idem)) throw bad('idempotencyKey');
+    const rr = body.renderRequest;
+    if (!obj(rr)) throw bad('renderRequest');
+    only(rr, ['pathway', 'role', 'modelId', 'provider', 'usesMask', 'extraStages'], 'renderRequest');
+    if (rr.pathway !== 'sfw') throw bad('renderRequest.pathway');   // this route serves the SFW pathway only; the low-moderation pathway is not reachable from it
+    const extra = rr.extraStages ?? [];
+    if (!Array.isArray(extra) || extra.length > 8) throw bad('renderRequest.extraStages');
+    const str = (v, f, max = 100) => { if (v === undefined || v === null) return undefined; if (typeof v !== 'string' || !v || v.length > max) throw bad(f); return v; };
+    const renderRequest = { pathway: str(rr.pathway, 'pathway'), role: str(rr.role, 'role'), modelId: str(rr.modelId, 'modelId'), provider: str(rr.provider, 'provider'), usesMask: rr.usesMask === true,
+      extraStages: extra.map((s, i) => { if (!obj(s)) throw bad(`extraStages.${i}`); only(s, ['role', 'trigger', 'modelId', 'provider', 'usesMask'], `extraStages.${i}`);
+        return { role: str(s.role, 'role'), trigger: str(s.trigger, 'trigger'), modelId: str(s.modelId, 'modelId'), provider: str(s.provider, 'provider'), usesMask: s.usesMask === true }; }) };
+    const reqs = body.stageRequests;
+    if (!Array.isArray(reqs) || reqs.length !== 1 + extra.length) throw bad('stageRequests');
+    const stageRequests = reqs.map((s, i) => {
+      if (!obj(s)) throw bad(`stageRequests.${i}`);
+      only(s, ['prompt', 'surface', 'size', 'maskPngBase64'], `stageRequests.${i}`);
+      if (typeof s.prompt !== 'string' || !s.prompt.trim() || s.prompt.length > 4000) throw bad(`stageRequests.${i}.prompt`);
+      if (s.surface !== undefined && s.surface !== 'sfw') throw bad(`stageRequests.${i}.surface`);   // the trusted surface is set server-side; adult surface is not reachable from this route
+      if (s.size !== undefined && !IMAGE_SIZES.includes(s.size)) throw bad(`stageRequests.${i}.size`);
+      if (s.maskPngBase64 !== undefined && (typeof s.maskPngBase64 !== 'string' || s.maskPngBase64.length > 20000)) throw bad(`stageRequests.${i}.maskPngBase64`);
+      const wantsMask = i === 0 ? renderRequest.usesMask : renderRequest.extraStages[i - 1].usesMask;
+      if (wantsMask !== (s.maskPngBase64 !== undefined)) throw bad(`stageRequests.${i}.maskPngBase64`);
+      return s;
+    });
+    const hash = await sha(JSON.stringify(stable({ renderRequest, stageRequests })));
+    const prior = this.one('SELECT id,hash FROM jobs WHERE idem=?', idem);
+    if (prior) { if (prior.hash !== hash) throw new ApiError(409, 'IDEMPOTENCY_CONFLICT'); return { ...this.renderView(prior.id), replay: true }; }
+    if (!cfg.generationEnabled) throw new ApiError(503, 'GENERATION_PAUSED');
+    let plan;
+    try { plan = planRender(this.env, renderRequest, { devMock: this.devMock, adultAuthorized: eligibleForLowModeration(this.env, this.meta('email')) }); }
+    catch (e) {
+      if (e instanceof RenderPlanError) throw new ApiError(400, e.code, { stage: e.detail?.stage ?? null });
+      if (e instanceof ImagePathError) throw new ApiError(503, e.code, { pathway: e.pathway });
+      throw e;
+    }
+    const last = this.meta('lastSubmitAt', 0);
+    if (last && now - last < cfg.minSubmitIntervalMs) throw new ApiError(429, 'TOO_SOON', { retryAfterMs: cfg.minSubmitIntervalMs - (now - last) });
+    if (this.one("SELECT COUNT(*) n FROM jobs WHERE state IN ('created','working')").n >= cfg.maxQueuedUser) throw new ApiError(429, 'TOO_MANY_QUEUED');
+    if (!this.unlimited && this.callsToday(now) + plan.stages.length > cfg.maxCallsPerDayUser) throw new ApiError(429, 'DAILY_CALL_CAP', { cap: cfg.maxCallsPerDayUser });
+    // masks are stored as private blobs referenced by id; the base64 never goes into the job row
+    const maskBlobIds = [];
+    const stored = stageRequests.map((s) => {
+      const { maskPngBase64, ...rest } = s;
+      if (maskPngBase64 === undefined) return rest;
+      let bytes; try { bytes = Uint8Array.from(atob(maskPngBase64), (c) => c.charCodeAt(0)); } catch { throw bad('maskPngBase64'); }
+      if (sniffImage(bytes) !== 'image/png') throw bad('maskPngBase64');
+      const blobId = this.putBlob(bytes, 'image/png'); maskBlobIds.push(blobId);
+      return { ...rest, maskBlobId: blobId };
+    });
+    // reservation: every stage at the larger of its published high price and the configured per-call estimate (an unknown-cost stage is booked at that estimate)
+    const reserveUsd = Math.round(plan.stages.reduce((sum, st) => sum + Math.max(getEntry(st.modelId)?.published?.usd?.[1] ?? 0, cfg.estUsdPerCall), 0) * 10000) / 10000;
+    const res = await this.ledger.reserve(this.meta('email'), reserveUsd);
+    if (!res.ok) { for (const id of maskBlobIds) this.delBlob(id); throw new ApiError(429, res.code); }
+    const jobId = rid();
+    try {
+      this.ctx.storage.transactionSync(() => {
+        this.run("INSERT INTO jobs(id,idem,kind,hash,params,state,ledger_id,created_at,updated_at) VALUES(?,?,?,?,?,'created',?,?,?)", jobId, idem, 'render', hash,
+          JSON.stringify({ kind: 'render', renderRequest, stageRequests: stored, moderationMode: this.echoModeration().mode, adultAuthorized: eligibleForLowModeration(this.env, this.meta('email')) }), res.id, now, now);
+        this.setMeta('lastSubmitAt', now);
+      });
+      await startRenderJob(this.regDb, { jobId, plan, now });
+    } catch (e) { for (const id of maskBlobIds) this.delBlob(id); await this.ledger.cancel(res.id); this.run("UPDATE jobs SET state='failed',failure='ADMISSION_FAILED' WHERE id=?", jobId); throw e; }
+    await this.ctx.storage.setAlarm(Date.now() + 50);
+    return { ...this.renderView(jobId), replay: false, reservedUsd: reserveUsd };
+  }
+  /** Owner view of a planned render job: the stored plan's stages, their states and costs, the booked usage. No prompts, no images. */
+  renderView(jobId) {
+    const job = this.jobView(jobId), rj = getRenderJob(this.regDb, jobId);
+    return { ...job, render: rj ? { state: rj.state, code: rj.code, stageFailed: rj.stageFailed, multiProvider: rj.plan.multiProvider, estimate: rj.plan.estimate,
+      stages: listStages(this.regDb, jobId).map((s) => ({ index: s.index, role: s.role, provider: s.provider, modelId: s.modelId, state: s.state, code: s.code, costKind: s.costKind, costUsd: s.costUsd, holdsOutput: !!s.outputRef })) } : null,
+      usage: this.q('SELECT id,usd,estimated FROM usage WHERE job_id=? ORDER BY id', jobId).map((u) => ({ id: u.id, usd: u.usd, estimated: !!u.estimated })) };
+  }
+
+  /**
    * Runs (or resumes) a planned multi-stage render job through the executor. params.renderRequest is the planner request; params.stageRequests[i]
-   * is { prompt, surface?, size?, maskUploadId? } for stage i. The plan is computed once and stored; every stage is re-authorized when it runs.
+   * is { prompt, surface?, size?, maskBlobId? } for stage i. The plan is computed once and stored; every stage is re-authorized when it runs.
    * No route creates such a job yet; the executor and this adapter are verified with local mocks only.
    */
   async renderPlannedJob(jobId, p) {
@@ -872,6 +964,7 @@ export class UserState extends DurableObject {
     const finish = (r) => {
       if (r.status === 'complete') { if (r.result) this.run("UPDATE jobs SET state='complete',result=?,updated_at=? WHERE id=?", JSON.stringify(r.result), now(), jobId); }
       else if (r.status === 'terminated') this.run("UPDATE jobs SET state='failed',failure=?,updated_at=? WHERE id=? AND state!='complete'", r.code ?? 'RENDER_TERMINATED', now(), jobId);
+      if (r.status !== 'parked') for (const sr of p.stageRequests ?? []) if (sr.maskBlobId) this.delBlob(sr.maskBlobId);   // masks are only needed while stages can still run
       return { parked: r.status === 'parked' };
     };
     try {
@@ -884,7 +977,7 @@ export class UserState extends DurableObject {
         generationEnabled: () => cfg.generationEnabled !== false,
         buildArgs: async ({ stage }) => {
           const sr = p.stageRequests?.[stage.index] ?? {};
-          const mask = sr.maskUploadId ? (() => { const u = self.one('SELECT blob_id FROM uploads WHERE id=?', sr.maskUploadId); const b = u && self.getBlob(u.blob_id); return b ? { bytes: b.bytes, mime: b.mime } : null; })() : null;
+          const mask = sr.maskBlobId ? (() => { const b = self.getBlob(sr.maskBlobId); return b ? { bytes: b.bytes, mime: b.mime } : null; })() : null;
           if (stage.usesMask && !mask) throw new Error('MASK_UNAVAILABLE');
           return { prompt: sr.prompt, surface: sr.surface ?? 'sfw', ...(sr.size ? { size: sr.size } : {}), ...(mask ? { mask } : {}) };
         },

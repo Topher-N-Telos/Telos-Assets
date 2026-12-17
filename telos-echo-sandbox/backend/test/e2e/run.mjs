@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { startMock } from './mock-openai.mjs';
 import { makePng } from './png.mjs';
 
-const A = 'http://localhost:8787', B = 'http://localhost:8788', C = 'http://localhost:8789', D = 'http://localhost:8790', E = 'http://localhost:8791', W = 'http://localhost:8792', MOCK = 8799;
+const R1 = 'http://localhost:8793', R2 = 'http://localhost:8794', R3 = 'http://localhost:8795', A = 'http://localhost:8787', B = 'http://localhost:8788', C = 'http://localhost:8789', D = 'http://localhost:8790', E = 'http://localhost:8791', W = 'http://localhost:8792', MOCK = 8799;
 let mock, procs = [];
 const OWNER = 'owner@example.com', ALICE = 'alice@example.com', BOB = 'bob@example.com', EVE = 'eve@example.com', CARA = 'cara@example.com';
 const BASE = { OWNER_EMAIL: OWNER, ALLOWED_EMAILS: `${ALICE},${BOB},${CARA}`, DEV_BYPASS_AUTH: 'true', OPENAI_API_BASE: `http://127.0.0.1:${MOCK}/v1`, OPENAI_API_KEY: 'mock-key', MIN_SUBMIT_INTERVAL_MS: 100 };
@@ -33,6 +33,9 @@ before(async () => {
     launch(8789, { ...BASE, MAX_USD_PER_DAY: 0.65, EST_USD_PER_CALL: 0.1 }),          // tiny global cap
     launch(8790, { ...BASE, MAX_USD_PER_DAY: 50, MAX_USD_PER_MONTH: 500, MAX_CALLS_PER_DAY_USER: 60 }),           // roomy caps: prebuilt-Telō tests
     launch(8791, { ...BASE, MAX_USD_PER_DAY: 50, MAX_USD_PER_MONTH: 500, MAX_CALLS_PER_DAY_USER: 60, ADULT_BETA_EMAILS: ALICE, SKOL_TEST_ALLOWANCE: 'off', COLLAGE_SKOL_PRICES: JSON.stringify({ 4: 100, 5: 120, 6: 150, 7: 200, 8: 275, 9: 400 }) }),
+    launch(8793, { ...BASE, MAX_USD_PER_DAY: 50, MAX_USD_PER_MONTH: 500, MAX_CALLS_PER_DAY_USER: 60 }),                                                   // planned render jobs: generation on
+    launch(8794, { ...BASE, GENERATION_ENABLED: 'false', MAX_USD_PER_DAY: 50, MAX_USD_PER_MONTH: 500 }),                                              // generation OFF (as staging ships)
+    launch(8795, { ...BASE, SFW_IMAGE_PROVIDER: 'runware', SFW_STAGE_PROVIDERS: 'openai', RUNWARE_API_KEY: 'unused-local', MAX_USD_PER_DAY: 50, MAX_USD_PER_MONTH: 500 }),   // Runware first stage on SFW: must be refused (no output screener)
     launch(8792, { ...BASE, MAX_USD_PER_DAY: 50, MAX_USD_PER_MONTH: 500, MAX_CALLS_PER_DAY_USER: 60, ADULT_BETA_EMAILS: ALICE, COLLAGE_SKOL_PRICES: JSON.stringify({ 4: 100, 5: 120, 6: 150, 7: 200, 8: 275, 9: 400 }) })   // Sköl test-allowance wallet (3 nine-panel collages = 1200)   // Echō collage tests (ladder = TEST numbers only)
   ]);
 });
@@ -648,4 +651,104 @@ test('account state: saved app data is private, size-limited, newest-wins timest
   assert.equal((await eAlice('PUT', '/api/state/big', Buffer.from(JSON.stringify('x'.repeat(2_000_000))), { 'content-type': 'application/json' })).json.error, 'STATE_TOO_LARGE');
   assert.equal((await eAlice('DELETE', '/api/state/' + encodeURIComponent('telos-v1-onboarding-complete'))).json.ok, true);
   assert.equal((await eAlice('GET', '/api/state')).json.items.length, 0);
+});
+
+// ---------- planned multi-stage render jobs: owner-only admission through the real Worker, Durable Objects and ledger (OpenAI mock only) ----------
+const maskB64 = () => makePng(64, 96, [0, 0, 0]).toString('base64');
+const rBody = (over = {}) => ({ idempotencyKey: key(), renderRequest: { pathway: 'sfw', role: 'scene', extraStages: [{ role: 'regional_edit', trigger: 'defect', usesMask: true }] },
+  stageRequests: [{ prompt: 'A lantern-lit market street at dusk, one traveler in a green coat.' }, { prompt: 'Repaint only the masked area: make the coat deep red.', maskPngBase64: maskB64() }], ...over });
+const rApi = (base = R1) => async (m, p, b) => { if (m === 'POST') await sleep(180); return call(base, OWNER, m, `/api/_admin/user/${OWNER}/render${p ?? ''}`, b); };   // clear the per-user minimum submit interval
+const rWait = async (id, base = R1, ms = 30000) => { const end = Date.now() + ms; for (;;) { const j = (await rApi(base)('GET', '/' + id)).json; if (['complete', 'failed'].includes(j.state)) return j; if (Date.now() > end) throw new Error('timeout ' + JSON.stringify(j)); await sleep(250); } };
+const spendToday = async (base = R1) => (await call(base, OWNER, 'GET', '/api/_admin/summary')).json;
+
+test('render admission is owner-only and strictly validated; nothing is reserved or called for a rejected request', async () => {
+  const s0 = await spendToday(), n0 = mockLog.length;
+  const nonOwner = await call(R1, ALICE, 'POST', `/api/_admin/user/${OWNER}/render`, rBody());
+  assert.equal(nonOwner.status, 403); assert.equal(nonOwner.json.error, 'OWNER_ONLY');
+  for (const [name, b, field] of [
+    ['bad key', rBody({ idempotencyKey: 'x' }), 'idempotencyKey'],
+    ['unknown field', rBody({ extra: 1 }), 'body.extra'],
+    ['stage count mismatch', rBody({ stageRequests: [{ prompt: 'only one' }] }), 'stageRequests'],
+    ['missing prompt', rBody({ stageRequests: [{ prompt: ' ' }, { prompt: 'x', maskPngBase64: maskB64() }] }), 'stageRequests.0.prompt'],
+    ['adult surface not reachable', rBody({ stageRequests: [{ prompt: 'x', surface: 'adult' }, { prompt: 'y', maskPngBase64: maskB64() }] }), 'stageRequests.0.surface'],
+    ['mask on a stage that does not use one', rBody({ stageRequests: [{ prompt: 'x', maskPngBase64: maskB64() }, { prompt: 'y', maskPngBase64: maskB64() }] }), 'stageRequests.0.maskPngBase64'],
+    ['mask required but missing', rBody({ stageRequests: [{ prompt: 'x' }, { prompt: 'y' }] }), 'stageRequests.1.maskPngBase64'],
+    ['mask is not a PNG', rBody({ stageRequests: [{ prompt: 'x' }, { prompt: 'y', maskPngBase64: Buffer.from('not a png at all').toString('base64') }] }), 'maskPngBase64']
+  ]) { const r = await rApi()('POST', '', b); assert.equal(r.status, 400, name); assert.equal(r.json.error, 'FIELD_INVALID', name); assert.ok(String(r.json.field).includes(field.split('.').pop()), name + ' ' + r.json.field); }
+  assert.equal(mockLog.length, n0);
+  const s1 = await spendToday(); assert.equal(s1.usdToday, s0.usdToday);
+});
+
+test('render planning refuses unqualified, excluded and unjustified stages before anything is reserved', async () => {
+  const s0 = await spendToday();
+  const tryReq = async (renderRequest, nStages = 1 + (renderRequest.extraStages?.length ?? 0)) => rApi()('POST', '', rBody({ renderRequest, stageRequests: Array.from({ length: nStages }, (_, i) => ({ prompt: 'p' + i, ...(renderRequest.extraStages?.[i - 1]?.usesMask ? { maskPngBase64: maskB64() } : {}) })) }));
+  let r = await tryReq({ pathway: 'sfw', role: 'scene', modelId: 'google/gemini-nano-banana-pro' }); assert.deepEqual([r.status, r.json.error], [400, 'PLAN_MODEL_NOT_ACTIVE']);
+  r = await tryReq({ pathway: 'sfw', role: 'scene', modelId: 'runware/bfl:2@1' }); assert.deepEqual([r.status, r.json.error], [400, 'PLAN_MODEL_EXCLUDED']);
+  r = await tryReq({ pathway: 'sfw', role: 'scene', modelId: 'runware/vendor:flux-lite@1' }); assert.deepEqual([r.status, r.json.error], [400, 'PLAN_MODEL_EXCLUDED']);
+  r = await tryReq({ pathway: 'sfw', role: 'scene', extraStages: [{ role: 'regional_edit' }] }); assert.deepEqual([r.status, r.json.error], [400, 'PLAN_STAGE_TRIGGER_REQUIRED']);
+  r = await tryReq({ pathway: 'sfw', role: 'lora_training' }); assert.equal(r.status, 400);
+  r = await tryReq({ pathway: 'lowmod', role: 'scene' }); assert.deepEqual([r.status, r.json.error], [400, 'FIELD_INVALID']);
+  assert.equal((await spendToday()).usdToday, s0.usdToday);
+});
+
+test('render job, full sequence: admission -> plan -> reservation -> execution -> handoff -> single final image -> ledger settlement', async () => {
+  const s0 = await spendToday(), n0 = mockLog.length, body = rBody();
+  const r = await rApi()('POST', '', body);
+  assert.equal(r.status, 200, JSON.stringify(r.json)); assert.equal(r.json.replay, false); assert.equal(r.json.kind, 'render');
+  assert.deepEqual(r.json.render.stages.map((x) => [x.role, x.provider, x.state]), [['scene', 'openai', 'pending'], ['regional_edit', 'openai', 'pending']]);
+  assert.ok(r.json.reservedUsd >= 0.2);                                              // both stages reserved before any provider call
+  const mid = await spendToday(); assert.ok(mid.usdToday >= s0.usdToday + 0.2 - 1e-6);   // the reservation counts against the day cap immediately
+  const j = await rWait(r.json.id);
+  assert.equal(j.state, 'complete', JSON.stringify(j));
+  assert.deepEqual(j.render.stages.map((x) => [x.state, x.costKind, x.holdsOutput]), [['succeeded', 'billed', false], ['succeeded', 'billed', false]]);   // every stage blob dropped after delivery
+  const calls = mockLog.slice(n0);
+  assert.equal(calls.length, 2);
+  assert.deepEqual([calls[0].path.endsWith('/generations'), calls[0].hasMask], [true, false]);          // stage 0: plain generation
+  assert.deepEqual([calls[1].path.endsWith('/edits'), calls[1].hasMask, calls[1].imageParts], [true, true, 1]);   // stage 1: the handoff image + the mask, as an edit
+  assert.equal(j.usage.length, 2);
+  const img = await rApi()('GET', '/' + r.json.id); assert.ok(img.json.imageId);
+  const bytes = await call(R1, OWNER, 'GET', '/api/images/' + j.imageId); assert.equal(bytes.status, 200); assert.equal(bytes.bytes[1], 0x50);
+  const s1 = await spendToday(); const booked = j.usage.reduce((a, u) => a + u.usd, 0);
+  assert.ok(Math.abs((s1.usdToday - s0.usdToday) - booked) < 1e-3, `ledger delta ${s1.usdToday - s0.usdToday} vs booked ${booked}`);   // reservation replaced by the real cost
+  // replay: same key + same body -> same job, no new call, no new reservation
+  const again = await rApi()('POST', '', body);
+  assert.deepEqual([again.json.id, again.json.replay, mockLog.length - n0, (await spendToday()).usdToday], [r.json.id, true, 2, s1.usdToday]);
+  assert.equal((await rApi()('POST', '', { ...body, stageRequests: [{ prompt: 'different' }, body.stageRequests[1]] })).json.error, 'IDEMPOTENCY_CONFLICT');
+});
+
+test('render job: a refusal at the second stage ends the job, delivers nothing, keeps the first stage booked, and nothing is retried', async () => {
+  const s0 = await spendToday(), n0 = mockLog.length;
+  const r = await rApi()('POST', '', rBody({ stageRequests: [{ prompt: 'A quiet harbour at dawn.' }, { prompt: 'FORCE_400 repaint the masked sky', maskPngBase64: maskB64() }] }));
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  const j = await rWait(r.json.id);
+  assert.equal(j.state, 'failed'); assert.equal(j.imageId, null);
+  assert.deepEqual(j.render.stages.map((x) => [x.state === 'succeeded' || x.state === 'refused' || x.state === 'failed', x.holdsOutput]), [[true, false], [true, false]]);
+  assert.equal(j.render.stages[0].state, 'succeeded'); assert.ok(['refused', 'failed'].includes(j.render.stages[1].state));
+  assert.equal(j.render.state, 'terminated'); assert.equal(j.render.stageFailed, 1);
+  assert.equal(mockLog.length - n0, 2, 'one call per stage; the refusal is not retried');
+  assert.equal(j.usage.length, 1);                                                    // only stage 0 was charged
+  const s1 = await spendToday(); assert.ok(Math.abs((s1.usdToday - s0.usdToday) - j.usage[0].usd) < 1e-3);   // reservation released down to the one real cost
+  await sleep(1500); assert.equal(mockLog.length - n0, 2);
+});
+
+test('render job: generation switched off means the route refuses and no ledger reservation or provider call happens', async () => {
+  const n0 = mockLog.length, before = (await spendToday(R2)).usdToday;
+  const r = await rApi(R2)('POST', '', rBody());
+  assert.deepEqual([r.status, r.json.error], [503, 'GENERATION_PAUSED']);
+  assert.deepEqual([mockLog.length, (await spendToday(R2)).usdToday], [n0, before]);
+});
+
+test('render job: a Runware first stage on the SFW pathway is refused at admission (no real output screener exists), nothing reserved or called', async () => {
+  const n0 = mockLog.length, before = (await spendToday(R3)).usdToday;
+  const r = await rApi(R3)('POST', '', rBody());
+  assert.deepEqual([r.status, r.json.error], [503, 'IMAGE_PATH_RUNWARE_SFW_SCREENING_REQUIRED']);
+  assert.deepEqual([mockLog.length, (await spendToday(R3)).usdToday], [n0, before]);
+});
+
+test('render job: the global pause stops a job queued behind it before any stage runs; existing single-pass onboarding still works', async () => {
+  const ok = await call(R1, OWNER, 'POST', '/api/_admin/pause', { paused: true }); assert.equal(ok.json.paused, true);
+  const r = await rApi()('POST', '', rBody()); assert.deepEqual([r.status, r.json.error], [429, 'GENERATION_PAUSED']);
+  await call(R1, OWNER, 'POST', '/api/_admin/pause', { paused: false });
+  const j = await genWait(as(ALICE, R1), 'telo');
+  assert.equal(j.state, 'complete');
 });

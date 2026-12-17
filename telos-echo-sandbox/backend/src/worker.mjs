@@ -110,7 +110,7 @@ export default {
       if (sub === 'user' && parts[3]) {
         const target = decodeURIComponent(parts[3]).toLowerCase();
         const stub = env.USER_STATE.get(env.USER_STATE.idFromName(target));
-        const inner = new URL(request.url); inner.pathname = `/api/_admin/${parts[4] ?? 'overview'}`;
+        const inner = new URL(request.url); inner.pathname = `/api/_admin/${parts.slice(4).join('/') || 'overview'}`; inner.search = url.search;
         const req = new Request(inner, { method: m, headers: { 'x-telos-user': target, 'content-type': 'application/json' }, body: m === 'GET' ? undefined : request.body });
         return withSec(await stub.fetch(req));
       }
