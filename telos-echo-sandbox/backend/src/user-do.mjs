@@ -14,7 +14,7 @@ import { screenUpload, screenOutput } from './safety.mjs';
 import { sha256Hex } from './moderation-register.mjs';
 import { EXEC_SCHEMA, isPlannedJob, planAndStart, runRenderJob, startRenderJob, getRenderJob, listStages } from './render-exec.mjs';
 import { planRender, RenderPlanError } from './render-plan.mjs';
-import { getEntry } from './render-registry.mjs';
+import { QUALIFICATION_ID, QUALIFICATION_REQUEST, reservationUsd, missingScreeningCredential, localBudgetBlock } from './render-preflight.mjs';
 import { QUAL_ASSETS, isQualAsset } from './qual-assets.mjs';
 import { preserveOutsideMask } from './fidelity.mjs';
 import { SCHEMA as MODERATION_SCHEMA, requestFingerprint, recordUsageOnce, recordEvent, appendDispute, reconcileUsage, listRegister, decisionForError } from './moderation-register.mjs';
@@ -163,6 +163,7 @@ export class UserState extends DurableObject {
         return json(this.me());
       }
       if (b === 'render' && m === 'POST' && !c) return json(await this.admitRender(await this.body(request)));
+      if (b === 'render' && m === 'GET' && !c) return json(await this.renderQualificationStatus());
       if (b === 'render' && m === 'GET' && c && parts[4] === 'original') return this.qualOriginal(c);
       if (b === 'render' && m === 'GET' && c) return json(this.renderView(c));
       if (b === 'overview' && m === 'GET') return json({ email: this.meta('email'), ...this.me() });
@@ -935,6 +936,12 @@ export class UserState extends DurableObject {
     const hash = await sha(JSON.stringify(stable({ renderRequest, stageRequests })));
     const prior = this.one('SELECT id,hash FROM jobs WHERE idem=?', idem);
     if (prior) { if (prior.hash !== hash) throw new ApiError(409, 'IDEMPOTENCY_CONFLICT'); return { ...this.renderView(prior.id), replay: true }; }
+    // The qualification page uses one stable key, including across reloads.
+    // Recognize a previous qualification admitted by the older page as well.
+    if (idem === QUALIFICATION_ID && stageRequests[0]?.qualAsset === 'nova-shoes') {
+      const existing = this.qualificationJob();
+      if (existing) return { ...this.renderView(existing.id), replay: true };
+    }
     if (!cfg.generationEnabled) throw new ApiError(503, 'GENERATION_PAUSED');
     let plan;
     try { plan = planRender(this.env, renderRequest, { devMock: this.devMock, adultAuthorized: eligibleForLowModeration(this.env, this.meta('email')) }); }
@@ -943,6 +950,7 @@ export class UserState extends DurableObject {
       if (e instanceof ImagePathError) throw new ApiError(503, e.code, { pathway: e.pathway });
       throw e;
     }
+    if (missingScreeningCredential(this.env, plan)) throw new ApiError(503, 'OUTPUT_SCREENING_KEY_MISSING');
     const last = this.meta('lastSubmitAt', 0);
     if (last && now - last < cfg.minSubmitIntervalMs) throw new ApiError(429, 'TOO_SOON', { retryAfterMs: cfg.minSubmitIntervalMs - (now - last) });
     if (this.one("SELECT COUNT(*) n FROM jobs WHERE state IN ('created','working')").n >= cfg.maxQueuedUser) throw new ApiError(429, 'TOO_MANY_QUEUED');
@@ -958,7 +966,7 @@ export class UserState extends DurableObject {
       return { ...rest, maskBlobId: blobId };
     });
     // reservation: every stage at the larger of its published high price and the configured per-call estimate (an unknown-cost stage is booked at that estimate)
-    const reserveUsd = Math.round(plan.stages.reduce((sum, st) => sum + Math.max(getEntry(st.modelId)?.published?.usd?.[1] ?? 0, cfg.estUsdPerCall), 0) * 10000) / 10000;
+    const reserveUsd = reservationUsd(plan, cfg);
     const res = await this.ledger.reserve(this.meta('email'), reserveUsd);
     if (!res.ok) { for (const id of maskBlobIds) this.delBlob(id); throw new ApiError(429, res.code); }
     const jobId = rid();
@@ -973,6 +981,35 @@ export class UserState extends DurableObject {
     await this.ctx.storage.setAlarm(Date.now() + 50);
     return { ...this.renderView(jobId), replay: false, reservedUsd: reserveUsd };
   }
+  // Owner-only read-only status: no provider call, reservation, asset seeding or job creation.
+  qualificationJob() {
+    return this.one("SELECT id FROM jobs WHERE kind='render' AND json_extract(params,'$.stageRequests[0].qualAsset')='nova-shoes' ORDER BY created_at DESC LIMIT 1");
+  }
+  async renderQualificationStatus() {
+    const existing = this.qualificationJob();
+    if (existing) return { job: this.renderView(existing.id), ready: false, reason: 'QUALIFICATION_ALREADY_SUBMITTED' };
+    const cfg = this.cfg;
+    let plan, reserveUsd = null, reason = null;
+    try {
+      plan = planRender(this.env, QUALIFICATION_REQUEST, { devMock: this.devMock, adultAuthorized: eligibleForLowModeration(this.env, this.meta('email')) });
+      reserveUsd = reservationUsd(plan, cfg);
+      if (missingScreeningCredential(this.env, plan)) reason = 'OUTPUT_SCREENING_KEY_MISSING';
+    } catch (e) {
+      if (!(e instanceof RenderPlanError || e instanceof ImagePathError)) throw e;
+      reason = e.code;
+    }
+    if (!cfg.generationEnabled) reason = 'GENERATION_PAUSED';
+    if (!reason) {
+      const now = Date.now(), last = this.meta('lastSubmitAt', 0);
+      if (last && now - last < cfg.minSubmitIntervalMs) reason = 'TOO_SOON';
+      else if (this.one("SELECT COUNT(*) n FROM jobs WHERE state IN ('created','working')").n >= cfg.maxQueuedUser) reason = 'TOO_MANY_QUEUED';
+      else if (!this.unlimited && this.callsToday(now) + plan.stages.length > cfg.maxCallsPerDayUser) reason = 'DAILY_CALL_CAP';
+      else reason = localBudgetBlock(await this.ledger.summary(), reserveUsd);
+    }
+    return { job: null, ready: !reason, reason, estimateUsd: plan?.estimate?.usdHigh ?? null,
+      reserveUsd, planningLimitUsd: plan?.limits?.maxUsd ?? null, providerBalanceUsd: null };
+  }
+
   /** Owner view of a planned render job: the stored plan's stages, their states and costs, the booked usage. No prompts, no images. */
   renderView(jobId) {
     const job = this.jobView(jobId), rj = getRenderJob(this.regDb, jobId);

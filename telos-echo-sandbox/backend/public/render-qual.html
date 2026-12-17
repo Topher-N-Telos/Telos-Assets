@@ -24,38 +24,70 @@ const MODEL = 'runware/rundiffusion:200@100', ASSET = 'nova-shoes';
 const PROMPT = 'Edit only the masked region: put a pair of plain white leather low-top sneakers with white laces and white soles on her two bare feet. Keep the exact foot size, position, angle and the floor shadows. Do not change anything outside the masked region. Fully clothed, nothing else is added.';
 const $ = (id) => document.getElementById(id);
 const row = (k, v) => `<div class="row"><span class="k">${k}</span><span>${v}</span></div>`;
-let me = null;
+const email = __EMAIL__, endpoint = `/api/_admin/user/${encodeURIComponent(email)}/render`;
+const KEY = 'render-qual-nova-shoes-v1';
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
-async function init() {
-  const email = __EMAIL__;
-  $('plan').innerHTML = row('Model', 'Juggernaut Z (rundiffusion:200@100) on Runware') + row('Task', 'regional edit, white = edit mask, 1024x1536, 28 steps')
-    + row('Estimated charge', 'about $0.02 (published range up to $0.0225)') + row('Job cap', '$0.04 (Runware balance $0.05)')
-    + row('After the edit', 'composited onto the original; drift measured; output screened')
-    + row('Account', esc(email || 'not signed in'));
-  $('go').disabled = !email; $('go').textContent = email ? 'Submit one job (about $0.02)' : 'Sign in first'; window.OWNER_EMAIL = email;
+const dollars = (n) => typeof n === 'number' ? '$' + n.toFixed(4).replace(/0+$/, '').replace(/\.$/, '') : 'unknown';
+async function read(path) {
+  const r = await OWNER_API(path, { cache: 'no-store' });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r.json();
 }
-function idem() { const a = new Uint8Array(12); crypto.getRandomValues(a); return 'q' + [...a].map((b) => b.toString(16).padStart(2, '0')).join(''); }
+function showPlan(v) {
+  $('plan').innerHTML = row('Model', 'Juggernaut Z (rundiffusion:200@100) on Runware')
+    + row('Task', 'regional edit, 1024x1536, 28 steps')
+    + row('Estimated charge (unverified)', dollars(v.estimateUsd))
+    + row('Telōs ledger reservation', dollars(v.reserveUsd))
+    + row('Planning limit (not a provider charge cap)', dollars(v.planningLimitUsd))
+    + row('Runware balance', 'Not checked')
+    + row('Account', esc(email || 'not signed in'));
+}
+async function init() {
+  $('go').disabled = true;
+  if (!email) { $('status').textContent = 'Sign in first.'; return; }
+  try {
+    const v = await read(endpoint);
+    showPlan(v);
+    if (v.job) { await track(v.job); return; }
+    $('status').textContent = v.ready ? 'Local checks passed. Provider balance and live billing not verified.' : 'Not ready: ' + v.reason;
+    $('go').textContent = v.ready ? 'Submit one job (estimated ' + dollars(v.estimateUsd) + ')' : 'Not ready';
+    $('go').disabled = !v.ready;
+  } catch (e) { $('status').textContent = 'Status unavailable. Reload to check; no new job was started by this check.'; }
+}
 $('go').onclick = async () => {
   $('go').disabled = true; $('status').textContent = 'Submitting...';
-  const email = encodeURIComponent(window.OWNER_EMAIL);
-  const body = { idempotencyKey: idem(), renderRequest: { pathway: 'sfw', role: 'regional_edit', modelId: MODEL, usesMask: true }, stageRequests: [{ prompt: PROMPT, qualAsset: ASSET }] };
-  const r = await OWNER_API(`/api/_admin/user/${email}/render`, { method: 'POST', body: JSON.stringify(body) });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) { $('status').innerHTML = `<span class="bad">Not submitted: ${esc(j.error || r.status)}</span> <pre>${esc(JSON.stringify(j))}</pre>`; $('go').disabled = false; return; }
-  const job = j.id || j.jobId;
-  for (let i = 0; i < 120; i++) {
-    const v = await (await OWNER_API(`/api/_admin/user/${email}/render/${job}`)).json();
-    const st = v.render && v.render.stages && v.render.stages[0];
-    $('status').innerHTML = row('Job', esc(v.state || '')) + row('Stage', esc(st ? st.state + (st.code ? ' / ' + st.code : '') : '')) + row('Charged', st && st.costUsd != null ? '$' + st.costUsd : 'not yet') + row('Failure', esc(v.failure || v.render && v.render.code || 'none'));
-    if (v.state === 'complete' || v.state === 'failed') { await finish(email, job, v); return; }
-    await new Promise((x) => setTimeout(x, 3000));
+  const body = { idempotencyKey: KEY, renderRequest: { pathway: 'sfw', role: 'regional_edit', modelId: MODEL, usesMask: true }, stageRequests: [{ prompt: PROMPT, qualAsset: ASSET }] };
+  try {
+    const r = await OWNER_API(endpoint, { method: 'POST', body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { $('status').textContent = 'Submission response: ' + (j.error || r.status) + '. Reload to check the saved job.'; return; }
+    if (!j.id) throw new Error('Missing job id');
+    await track(j);
+  } catch (e) {
+    $('status').textContent = 'Submission status unknown. Reload to recover the same job. Do not start another.';
   }
-  $('status').innerHTML += '<div class="bad">Still running after 6 minutes; the job continues on the server. Reload to check.</div>';
 };
+async function track(v) {
+  $('go').disabled = true; $('go').textContent = 'Job submitted';
+  const job = v.id;
+  for (let i = 0; i < 120; i++) {
+    const st = v.render?.stages?.[0];
+    const booked = v.usage?.reduce((sum, u) => sum + u.usd, 0) ?? 0;
+    const estimated = v.usage?.some(u => u.estimated);
+    $('status').innerHTML = row('Job', esc(v.state || '')) + row('Job ID', esc(job))
+      + row('Stage', esc(st ? st.state + (st.code ? ' / ' + st.code : '') : ''))
+      + row(estimated ? 'Booked (estimated)' : 'Booked', dollars(booked))
+      + row('Failure', esc(v.failure || v.render?.code || 'none'));
+    if (v.state === 'complete' || v.state === 'failed') { await finish(encodeURIComponent(email), job, v); return; }
+    await new Promise((x) => setTimeout(x, 3000));
+    v = await read(endpoint + '/' + encodeURIComponent(job));
+  }
+  $('status').innerHTML += '<div class="bad">Still running. Reload to resume tracking the same job.</div>';
+}
 async function blobUrl(path) { const r = await OWNER_API(path, { headers: { 'content-type': 'image/png' } }); if (!r.ok) return null; return URL.createObjectURL(await r.blob()); }
 async function finish(email, job, v) {
   if (v.fidelity) { $('fid').hidden = false; $('fidtxt').textContent = JSON.stringify(v.fidelity, null, 1); }
-  if (v.state !== 'complete') { $('go').disabled = false; return; }
+  if (v.state !== 'complete') return;
   const imageId = v.imageId;
   const [o, e] = await Promise.all([blobUrl(`/api/_admin/user/${email}/render/${job}/original`), imageId ? blobUrl(`/api/images/${imageId}`) : null]);
   if (o && e) { $('orig').src = o; $('edit').src = e; $('pics').hidden = false; }
