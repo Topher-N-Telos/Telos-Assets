@@ -87,7 +87,7 @@ new_sqlite_classes = ["UserState", "Ledger"]
 [env.staging.vars]
 GENERATION_ENABLED = "false"
 RUNWARE_CHECK_ENABLED = "true"
-SFW_IMAGE_PROVIDER = "openai"
+SFW_IMAGE_PROVIDER = "runware"
 LOWMOD_IMAGE_PROVIDER = "runware"
 # Live regional-edit qualification (one specialist, SFW, planned stages only). Each line is a separate gate:
 SFW_STAGE_PROVIDERS = "runware"                              # planned SFW stages may run on Runware; the SFW default provider stays openai
@@ -96,9 +96,9 @@ OUTPUT_SCREENING_PROVIDER = "openai-moderation"              # the registered ou
 RENDER_MAX_USD_PER_JOB = "0.04"                              # per-job cost limit, checked at planning and again before each stage
 RENDER_MAX_STAGES = "1"
 MAX_CALLS_PER_DAY_USER = "1"
-MAX_USD_PER_DAY = "0.1"
-MAX_USD_PER_MONTH = "0.1"
-EST_USD_PER_CALL = "0.05"
+MAX_USD_PER_DAY = "0.2"
+MAX_USD_PER_MONTH = "0.2"
+EST_USD_PER_CALL = "0.2"
 FREE_AVATAR_GENERATIONS = "1"
 FREE_TELO_GENERATIONS = "1"
 FREE_PREBUILT_GENERATIONS = "1"

@@ -125,8 +125,10 @@ test('SFW activation of Runware requires real output screening; OpenAI SFW and t
   assert.equal(resolveImagePath({ OPENAI_API_KEY: 'o' }, { pathway: 'sfw' }).provider, 'openai');
   assert.equal(resolveImagePath({ OPENAI_API_KEY: 'o', RUNWARE_API_KEY: 'r', LOWMOD_IMAGE_PROVIDER: 'runware', RUNWARE_ADULT_PATH_AUTHORIZED: 'true' }, { pathway: 'lowmod', adultAuthorized: true }).provider, 'runware');
   const toml = readFileSync(new URL('../../wrangler.toml', import.meta.url), 'utf8');
-  // the SFW default provider stays openai everywhere; ONLY the staging block selects the registered screener; production (everything before [env.staging]) never does
-  assert.ok(/\[env\.staging\.vars\][\s\S]*SFW_IMAGE_PROVIDER = "openai"/.test(toml));
+  // production (everything before [env.staging]) keeps the SFW default on openai; ONLY the staging block may select runware (owner approval 2026-12-25, one Sunburst 2.6 test) and the registered screener
+  const prod = toml.slice(0, toml.indexOf('[env.staging]'));
+  assert.match(prod, /SFW_IMAGE_PROVIDER = "openai"/); assert.match(prod, /LOWMOD_IMAGE_PROVIDER = "openai"/);
+  assert.ok(!/SFW_IMAGE_PROVIDER = "runware"/.test(prod));
   assert.ok(!/OUTPUT_SCREENING_PROVIDER|RENDER_STAGING_MODELS|SFW_STAGE_PROVIDERS/.test(toml.slice(0, toml.indexOf('[env.staging]'))));
   assert.match(toml.slice(toml.indexOf('[env.staging.vars]')), /OUTPUT_SCREENING_PROVIDER = "openai-moderation"/);
   assert.match(toml, /GENERATION_ENABLED = "false"/);
