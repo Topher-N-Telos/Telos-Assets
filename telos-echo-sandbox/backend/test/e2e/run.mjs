@@ -532,17 +532,20 @@ test('echo: validation fails closed before any provider call or spend', async ()
   await wait(eAlice, ok.json.id);
 });
 
-test('echo: reference photos need certification, are screened, private, usable as references, deletable', async () => {
+test('echo: outside reference photos are owner-only (certified, screened, private, usable, deletable); ordinary accounts cannot upload or reference them', async () => {
+  const pngA = makePng(64, 96, [30, 90, 160]);
+  assert.equal((await eAlice('POST', '/api/echo/refs', pngA, { 'x-certify': 'self' })).json.error, 'PHOTO_UPLOADS_DISABLED');
+  assert.equal((await eAlice('GET', '/api/echo/options')).json.config.allowPhotoUploads, false);
   const png = makePng(64, 96, [30, 90, 160]);
-  assert.equal((await eAlice('POST', '/api/echo/refs', png)).json.error, 'CERTIFICATION_REQUIRED');
-  const up = await eAlice('POST', '/api/echo/refs', png, { 'x-certify': 'self' }); assert.equal(up.status, 200); const ref = up.json.ref;
-  assert.ok((await eAlice('GET', '/api/echo/options')).json.refs.some((r) => r.ref === ref));
+  assert.equal((await eOwner('POST', '/api/echo/refs', png)).json.error, 'CERTIFICATION_REQUIRED');
+  const up = await eOwner('POST', '/api/echo/refs', png, { 'x-certify': 'self' }); assert.equal(up.status, 200); const ref = up.json.ref;
+  assert.ok((await eOwner('GET', '/api/echo/options')).json.refs.some((r) => r.ref === ref));
   assert.equal((await eBob('GET', `/api/echo/refs/${ref.slice(2)}/image`)).status, 404);
-  const before = (await mlog()).length; const q = await quoteFor(eAlice, { panelCount: 4 });
-  const r = await eAlice('POST', '/api/echo/generate', echoBody(q, { refs: [ref] })); assert.equal(r.status, 200, JSON.stringify(r.json)); await wait(eAlice, r.json.id);
+  const before = (await mlog()).length; const q = await quoteFor(eOwner, { panelCount: 4 });
+  const r = await eOwner('POST', '/api/echo/generate', echoBody(q, { refs: [ref] })); assert.equal(r.status, 200, JSON.stringify(r.json)); await wait(eOwner, r.json.id);
   const l = (await mlog()).slice(before)[0]; assert.equal(l.path, '/v1/images/edits'); assert.equal(l.imageParts, 1);
-  assert.equal((await eAlice('DELETE', `/api/echo/refs/${ref.slice(2)}`)).json.ok, true);
-  assert.ok(!(await eAlice('GET', '/api/echo/options')).json.refs.some((r2) => r2.ref === ref));
+  assert.equal((await eOwner('DELETE', `/api/echo/refs/${ref.slice(2)}`)).json.ok, true);
+  assert.ok(!(await eOwner('GET', '/api/echo/options')).json.refs.some((r2) => r2.ref === ref));
 });
 
 test('echo: provider rejection fails the job, refunds the hold, and needs a NEW quote (no automatic paid retry)', async () => {

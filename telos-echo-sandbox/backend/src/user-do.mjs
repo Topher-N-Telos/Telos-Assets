@@ -421,7 +421,7 @@ export class UserState extends DurableObject {
     const own = this.q("SELECT id,kind,created_at FROM images WHERE accepted=1 AND (kind='avatar' OR kind='telo' OR kind LIKE 'telo~%') ORDER BY created_at").filter((r) => !r.kind.endsWith('_face'))
       .map((r) => ({ ref: 'i:' + r.id, source: r.kind === 'avatar' ? 'avatar' : 'telo', kind: r.kind, createdAt: r.created_at }));
     const up = this.q('SELECT id,certified,created_at FROM echo_refs ORDER BY created_at').map((r) => ({ ref: 'u:' + r.id, source: 'upload', certifiedAs: r.certified, createdAt: r.created_at }));
-    return [...own, ...up];
+    return this.unlimited ? [...own, ...up] : own;
   }
   echoImages() {
     return this.q("SELECT id,meta,created_at FROM images WHERE kind='echo' ORDER BY created_at DESC LIMIT 60").map((r) => {
@@ -460,7 +460,7 @@ export class UserState extends DurableObject {
       wallet: this.skolWallet(),
       moderation: this.echoModeration(), refs: this.echoRefList(), images: this.echoImages(),
       limits: { callsToday: this.callsToday(Date.now()), callsPerDay: cfg.maxCallsPerDayUser },
-      config: { generationEnabled: cfg.generationEnabled, keyConfigured: !!this.env.OPENAI_API_KEY || this.devMock, allowPhotoUploads: cfg.allowPhotoUploads }
+      config: { generationEnabled: cfg.generationEnabled, keyConfigured: !!this.env.OPENAI_API_KEY || this.devMock, allowPhotoUploads: cfg.allowPhotoUploads && this.unlimited }
     };
   }
   async echoRoute(request, m, parts) {
@@ -571,7 +571,8 @@ export class UserState extends DurableObject {
   }
   async addEchoRef(request) {
     const cfg = this.cfg;
-    if (!cfg.allowPhotoUploads) throw new ApiError(403, 'PHOTO_UPLOADS_DISABLED');
+    // Echo never takes outside photos from ordinary accounts: those go through the creation flow's verification. Owner account only.
+    if (!cfg.allowPhotoUploads || !this.unlimited) throw new ApiError(403, 'PHOTO_UPLOADS_DISABLED');
     const cert = request.headers.get('x-certify');
     if (!['self', 'permission', 'rights'].includes(cert)) throw new ApiError(400, 'CERTIFICATION_REQUIRED');
     if (this.one('SELECT COUNT(*) n FROM echo_refs').n >= 9) throw new ApiError(400, 'TOO_MANY_PHOTOS', { max: 9 });
@@ -631,6 +632,7 @@ export class UserState extends DurableObject {
     if (last && now - last < cfg.minSubmitIntervalMs) throw new ApiError(429, 'TOO_SOON', { retryAfterMs: cfg.minSubmitIntervalMs - (now - last) });
     if (this.one("SELECT COUNT(*) n FROM jobs WHERE state IN ('created','working')").n >= cfg.maxQueuedUser) throw new ApiError(429, 'TOO_MANY_QUEUED');
     if (!this.unlimited && this.callsToday(now) + 1 > cfg.maxCallsPerDayUser) throw new ApiError(429, 'DAILY_CALL_CAP', { cap: cfg.maxCallsPerDayUser });
+    if (!this.unlimited && p.refs.some((r) => r[0] === 'u')) throw new ApiError(403, 'PHOTO_UPLOADS_DISABLED');
     for (const r of p.refs) {
       if (r[0] === 's') continue;
       const id = r.slice(2), ok = r[0] === 'i' ? this.one('SELECT 1 x FROM images WHERE id=?', id) : this.one('SELECT 1 x FROM echo_refs WHERE id=?', id);
