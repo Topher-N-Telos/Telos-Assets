@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Telōs · Regional editor</title>
+<style nonce="__NONCE__">
+:root{color-scheme:dark;--panel:#171f20;--line:#344343;--ink:#e4e7df;--muted:#a2b1a9;--accent:#b0cec0}
+*{box-sizing:border-box}body{margin:0;background:#0d1215;color:var(--ink);font:15px/1.45 -apple-system,system-ui,sans-serif}
+main{max-width:1000px;margin:auto;padding:24px 16px}header{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:20px}a{color:var(--accent)}h1{font:24px Georgia,serif;letter-spacing:.06em;margin:0}h2{font:18px Georgia,serif;margin:0 0 12px}
+.layout{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:16px}.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;min-width:0}label{display:block;color:var(--muted);margin:12px 0 6px}
+select,textarea,button{font:inherit;border-radius:8px;padding:10px 12px;width:100%}select,textarea{background:#0f1719;border:1px solid var(--line);color:var(--ink)}button{background:var(--accent);color:#111916;border:0;font-weight:600;cursor:pointer;margin:8px 0}button:disabled{opacity:.45;cursor:default}button.secondary{background:transparent;border:1px solid var(--line);color:var(--ink)}
+canvas{display:block;width:100%;height:auto;touch-action:none;border-radius:8px;background:#0b1012}figure{margin:0}figure img{width:100%;height:auto;display:block;border-radius:8px}figcaption,.muted{color:var(--muted);font-size:13px;margin-top:6px}
+dl{display:grid;grid-template-columns:1fr auto;gap:8px;margin:14px 0;font-size:13px}dt{color:var(--muted)}dd{margin:0;text-align:right}#status{overflow-wrap:anywhere;white-space:pre-wrap;padding:10px;border:1px solid var(--line);border-radius:8px}
+.result{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:16px} [hidden]{display:none!important}#regionText{min-height:20px}
+@media(max-width:700px){.layout{grid-template-columns:1fr}.result{grid-template-columns:1fr 1fr}main{padding:16px 12px}}
+</style></head><body><main>
+<header><h1>TELŌS · Regional editor</h1><a href="/">Return to Telōs</a></header>
+<div class="layout">
+<section class="panel"><h2>Source image</h2>
+<label for="source">Saved portrait</label><select id="source" disabled><option>Loading saved images…</option></select>
+<p class="muted">Select the region to correct by dragging on the image. The original remains unchanged.</p>
+<canvas id="canvas" width="1024" height="1536" aria-label="Source image and selected editing rectangle" hidden></canvas>
+<div id="regionText" class="muted"></div><button class="secondary" id="clear" disabled>Clear selection</button></section>
+<section class="panel"><h2>Correction</h2>
+<p class="muted">Owner-only, provider-authorized non-explicit regional editing. Juggernaut Z · Runware · One stage.</p>
+<label for="prompt">Describe the correction</label><textarea id="prompt" rows="4" maxlength="4000" placeholder="Describe the change within the selected region." disabled></textarea>
+<dl><dt>Estimated charge</dt><dd id="estimate">—</dd><dt>Ledger reservation</dt><dd id="reserve">—</dd><dt>Planning limit</dt><dd id="limit">—</dd><dt>Provider balance</dt><dd>Not checked</dd></dl>
+<p class="muted">The planning limit is not a guaranteed provider charge ceiling.</p>
+<button id="submit" disabled>Submit one edit</button><button id="refresh" class="secondary">Check status</button><button id="new" class="secondary" hidden>New correction</button>
+<label for="history">Recent corrections</label><select id="history"><option value="">Select a job…</option></select>
+<p id="status" role="status" aria-live="polite">Checking local readiness…</p></section>
+</div>
+<section class="panel result" id="result" hidden><figure><img id="before" alt="Original saved image"><figcaption>Original</figcaption></figure><figure><img id="after" alt="Completed corrected image"><figcaption>Corrected · <a id="download" download="telos-correction.png">Save PNG</a></figcaption></figure></section>
+</main>
+<script nonce="__NONCE__">
+const email=__EMAIL__, endpoint='/api/_admin/user/'+encodeURIComponent(email)+'/regional-edit', F='/api/images/';
+const $=id=>document.getElementById(id), W=1024,H=1536, canvas=$('canvas'), ctx=canvas.getContext('2d');
+let ready=false, region=null, image=null, sourceId=null, drag=null, busy=false, terminal=false, timer=null, serial=0;
+const keyName='telos-regional-edit:'+email;
+let key; try { key=localStorage.getItem(keyName); } catch { key=null; }
+if (!/^editor-[a-f0-9]{32}$/.test(key??'')) key=null;
+function setKey(next){key=next;try{if(next)localStorage.setItem(keyName,next);else localStorage.removeItem(keyName);}catch{}}
+function money(n){return typeof n==='number'?'$'+n.toFixed(4).replace(/0+$/,'').replace(/\.$/,''):'Unknown';}
+function status(s){$('status').textContent=s;}
+async function api(path,opts={}){const r=await fetch(path,{credentials:'same-origin',cache:'no-store',...opts,headers:{'x-telos':'1','content-type':'application/json',...opts.headers}});const v=await r.json().catch(()=>({}));if(!r.ok)throw new Error(v.error||'HTTP '+r.status);return v;}
+function valid(r){return r && r[2]>r[0] && r[3]>r[1] && (r[2]-r[0])*(r[3]-r[1])<W*H;}
+function controls(){
+ $('source').disabled=busy||terminal||!$('source').options.length||!$('source').value&&!image&&$('source').options.length===1;
+ $('prompt').disabled=busy||terminal;
+ $('clear').disabled=busy||terminal||!region;
+ $('submit').disabled=busy||terminal||!ready||!image||!valid(region)||!$('prompt').value.trim();
+ $('new').hidden=!terminal;
+}
+function paint(){if(!image)return;ctx.drawImage(image,0,0,W,H);if(region){const [x0,y0,x1,y1]=region;ctx.fillStyle='rgba(133,207,175,0.25)';ctx.fillRect(x0,y0,x1-x0,y1-y0);ctx.strokeStyle='#b7f2d5';ctx.lineWidth=5;ctx.strokeRect(x0,y0,x1-x0,y1-y0);}
+ $('regionText').textContent=valid(region)?'Selected: '+(region[2]-region[0])+' × '+(region[3]-region[1])+' pixels':'No region selected';controls();}
+function point(e){const b=canvas.getBoundingClientRect();return [Math.max(0,Math.min(W,Math.round((e.clientX-b.left)*W/b.width))),Math.max(0,Math.min(H,Math.round((e.clientY-b.top)*H/b.height)))];}
+function resize(p){region=[Math.min(drag[0],p[0]),Math.min(drag[1],p[1]),Math.max(drag[0],p[0]),Math.max(drag[1],p[1])];paint();}
+canvas.onpointerdown=e=>{if(busy||terminal||!image)return;drag=point(e);canvas.setPointerCapture(e.pointerId);resize(drag);};
+canvas.onpointermove=e=>{if(drag)resize(point(e));};canvas.onpointerup=e=>{if(drag)resize(point(e));drag=null;};canvas.onpointercancel=()=>{drag=null;};
+$('clear').onclick=()=>{region=null;paint();};$('prompt').oninput=controls;
+async function selectSource(){
+ const id=$('source').value, ticket=++serial;region=null;image=null;sourceId=null;canvas.hidden=true;controls();if(!id)return;
+ const im=new Image();im.src=F+encodeURIComponent(id);
+ try{await im.decode();if(ticket!==serial)return;if(im.naturalWidth!==W||im.naturalHeight!==H)throw new Error('Unsupported dimensions');image=im;sourceId=id;canvas.hidden=false;paint();}
+ catch(e){if(ticket===serial)status('Could not load this original.');}
+}
+$('source').onchange=selectSource;
+function loadOptions(v){
+ const s=$('source'), previous=s.value;s.replaceChildren(new Option('Select an image…',''));for(const i of v.images)s.add(new Option(i.kind+' · '+new Date(i.createdAt).toLocaleString(),i.id));if(v.images.some(i=>i.id===previous))s.value=previous;
+ const h=$('history');h.replaceChildren(new Option('Select a job…',''));for(const j of v.recent)h.add(new Option(j.state+' · '+j.id,j.key));if(key)h.value=key;
+ $('estimate').textContent=money(v.estimateUsd);$('reserve').textContent=money(v.reserveUsd);$('limit').textContent=money(v.planningLimitUsd);
+ ready=v.ready===true;return v;
+}
+async function track(k){
+ const v=await api(endpoint+'/'+encodeURIComponent(k));if(k!==key)return;
+ if(!v.job){busy=false;terminal=false;status('No saved job for this submission. You may submit using the same key; no automatic retry.');controls();return;}
+ const j=v.job,s=j.render?.stages?.[0],sum=(j.usage??[]).reduce((n,u)=>n+u.usd,0);
+ status('Job '+j.id+' · '+j.state+'\nStage: '+(s?.state??'waiting')+'\nBooked: '+money(sum)+((j.usage??[]).some(u=>u.estimated)?' (estimated)':'')+(j.failure?'\n'+j.failure:''));
+ terminal=['complete','failed'].includes(j.state);busy=!terminal;controls();
+ if(j.state==='complete'&&j.imageId){
+   if(v.sourceImageId)$('before').src=F+encodeURIComponent(v.sourceImageId);else $('before').removeAttribute('src');
+   $('after').src=F+encodeURIComponent(j.imageId);$('download').href=$('after').src;$('result').hidden=false;
+   if(j.fidelity?.report?.final?.outsideBandIdenticalToOriginal===true)status($('status').textContent+'\nPreservation verified outside the guard band.');
+ }
+ if(!terminal)timer=setTimeout(()=>track(k).catch(()=>{busy=true;status('Tracking interrupted. Check status to recover the same job.');controls();}),3000);
+}
+async function refresh(){
+ clearTimeout(timer);
+ try{
+  const v=loadOptions(await api(endpoint));
+  if(!key){const active=v.recent.find(j=>['created','working'].includes(j.state));if(active)setKey(active.key);}
+  if(key){await track(key);return;}
+  status(!ready?'Not ready: '+v.reason:!v.images.length?'No compatible saved images. This editor accepts previously delivered 1024 × 1536 PNGs.':'Select a saved image and region.');
+ }catch(e){ready=false;status('Readiness unavailable: '+e.message);}
+ finally{controls();}
+}
+$('refresh').onclick=refresh;
+$('history').onchange=async()=>{if(!$('history').value)return;clearTimeout(timer);setKey($('history').value);$('result').hidden=true;busy=true;controls();try{await track(key);}catch(e){status('Status unavailable. Check status again.');}};
+$('new').onclick=()=>{if(!terminal)return;clearTimeout(timer);setKey(null);terminal=false;busy=false;region=null;image=null;canvas.hidden=true;sourceId=null;$('source').value='';$('prompt').value='';$('result').hidden=true;refresh();};
+$('submit').onclick=async()=>{
+ if(!ready||busy||terminal||!sourceId||!valid(region))return;
+ if(!key)setKey('editor-'+crypto.randomUUID().replace(/-/g,''));
+ busy=true;controls();status('Submitting one correction…');
+ try{await api(endpoint,{method:'POST',body:JSON.stringify({idempotencyKey:key,sourceImageId:sourceId,region,prompt:$('prompt').value.trim()})});await track(key);}
+ catch(e){status('Submission response: '+e.message+'\nCheck status before attempting another edit.');controls();}
+};
+refresh();
+</script></body></html>

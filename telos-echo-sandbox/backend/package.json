@@ -8,7 +8,8 @@
     "test": "node --test \"test/unit/*.test.mjs\"",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "e2e": "node --test test/e2e/run.mjs"
+    "e2e": "node --test test/e2e/run.mjs",
+    "harness:do": "node test/do-harness/recovery.mjs"
   },
   "devDependencies": { "wrangler": "^4" }
 }

@@ -195,13 +195,21 @@ window.TelosCasinoGames = function (api) {
       h("div", { style: { fontFamily: cin, fontSize: 24, letterSpacing: 4, color: p.win ? gold : cream, textShadow: p.win ? "0 0 18px rgba(232,184,74,.55)" : "none" } }, p.title),
       p.sub ? h("div", { style: { fontFamily: ser, fontSize: 16, fontStyle: "italic", color: "rgba(240,234,224,.8)", marginTop: 4 } }, p.sub) : null);
   }
+  // Chamfered back button; the SVG stroke carries the border around the cut corners.
+  function cgBack(onClick, bg, border) {
+    var sz = 40, c = 7, e = 39.5, k = 33;
+    var clip = "polygon(7px 0, calc(100% - 7px) 0, 100% 7px, 100% calc(100% - 7px), calc(100% - 7px) 100%, 7px 100%, 0 calc(100% - 7px), 0 7px)";
+    return h("button", { "aria-label": "Back", onClick: onClick, style: { position: "absolute", top: "calc(14px + env(safe-area-inset-top, 0px))", left: 14, zIndex: 6, width: sz, height: sz, padding: 0, border: "none", background: bg, color: "#fff", fontSize: 18, lineHeight: 1, cursor: "pointer", clipPath: clip, display: "flex", alignItems: "center", justifyContent: "center", WebkitTapHighlightColor: "transparent" } },
+      h("svg", { width: sz, height: sz, viewBox: "0 0 40 40", "aria-hidden": "true", style: { position: "absolute", inset: 0, pointerEvents: "none" } }, h("polygon", { points: "7,0.5 33,0.5 39.5,7 39.5,33 33,39.5 7,39.5 0.5,33 0.5,7", fill: "none", stroke: border, strokeWidth: 1 })),
+      h("span", { style: { position: "relative" } }, "\u2190"));
+  }
   function Stage(p) {
     injectCss();
     DK.fam = p.family || (/axiom/i.test(String(p.casinoName || "")) ? "axiom" : "solis");
     return h("div", { style: { position: "absolute", inset: 0, zIndex: 11, background: "#06060F", overflow: "hidden" } },
       p.interior ? h("div", { style: { position: "absolute", inset: 0, backgroundImage: "url(" + p.interior + ")", backgroundSize: "cover", backgroundPosition: "center", filter: "brightness(0.36) saturate(1.1)" } }) : null,
       h("div", { style: { position: "absolute", inset: 0, background: "linear-gradient(180deg, rgba(6,6,15,.5) 0%, rgba(6,6,15,.72) 40%, rgba(6,6,15,.95) 100%)" } }),
-      h("button", { "aria-label": "Back", onClick: p.onBack, style: { position: "absolute", top: "calc(14px + env(safe-area-inset-top, 0px))", left: 14, zIndex: 6, width: 40, height: 40, borderRadius: "50%", border: "1px solid rgba(255,255,255,0.35)", background: "rgba(0,0,0,0.5)", color: "#fff", fontSize: 18, cursor: "pointer" } }, "←"),
+      cgBack(p.onBack, "rgba(0,0,0,0.5)", "rgba(255,255,255,0.35)"),
       h("div", { style: { position: "absolute", inset: 0, overflowY: "auto", WebkitOverflowScrolling: "touch", padding: "calc(64px + env(safe-area-inset-top, 0px)) 16px calc(28px + env(safe-area-inset-bottom, 0px))", color: cream } },
         h(CB, { size: "lg", borderColor: "rgba(232,184,74,0.6)", fillColor: (p.art ? "linear-gradient(to top, rgba(7,6,15,0.94) 0%, rgba(7,6,15,0.35) 62%, rgba(7,6,15,0.1) 100%), url(" + p.art + ") center / cover no-repeat" : "rgba(10,6,20,.85)"), style: { marginBottom: 6 } },
           h("div", { style: { height: 112, display: "flex", flexDirection: "column", justifyContent: "flex-end", padding: "12px 16px" } },
@@ -29154,7 +29162,7 @@ ${note}` : note;
         setSaved(true); setErr("");
       } catch (e) { setErr("The image could not be saved to " + teloName + "."); }
     }
-    var back = h("button", { onClick: onExit, style: { width: 34, height: 34, border: "1px solid rgba(255,255,255,0.15)", background: "rgba(255,255,255,0.05)", color: "#EEE8DD", cursor: "pointer", fontSize: 16, clipPath: "polygon(7px 0, calc(100% - 7px) 0, 100% 7px, 100% calc(100% - 7px), calc(100% - 7px) 100%, 7px 100%, 0 calc(100% - 7px), 0 7px)" } }, "←");
+    var back = echoBack(onExit);
     var note = h("div", { style: { fontSize: 11, color: "rgba(200,190,170,0.5)", fontStyle: "italic", lineHeight: 1.6, marginBottom: 14 } }, "A full-length image and a face close-up. Canon price after a user's first Telō: 250 sköl per set, 100 sköl per redo beyond your free ones. Nothing is charged while testing.");
     var body = !hasDesc
       ? h("div", { style: { fontSize: 13, color: "rgba(200,190,170,0.7)", lineHeight: 1.6 } }, teloName + " needs a physical description before an image can be drawn. Add one under Edit details on their profile, then come back.")
@@ -29422,7 +29430,7 @@ Write a complete roleplay system prompt in the voice of instructions to the AI (
     };
     return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", background: "#06060F" }, children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { padding: "14px 20px 10px", borderBottom: "1px solid rgba(255,255,255,0.05)", display: "flex", alignItems: "center", justifyContent: "space-between", flexShrink: 0 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { onClick: onExit, style: { width: 36, height: 36, borderRadius: "50%", border: "1px solid rgba(255,255,255,0.3)", background: "rgba(10,6,20,0.6)", color: "rgba(255,255,255,0.9)", fontSize: 18, cursor: "pointer", padding: 0 }, children: "\u2190" }),
+        chamferBackBtn(onExit, { size: 36, bg: "rgba(10,6,20,0.6)", color: "rgba(255,255,255,0.9)", border: "rgba(255,255,255,0.3)", fontSize: 18 }),
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { fontSize: 9, letterSpacing: 2, color: "rgba(200,190,170,0.35)", fontFamily: "Cinzel, serif" }, children: "PROFILE" }),
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { width: 18 } })
       ] }),
@@ -33379,7 +33387,7 @@ The user is about to begin a ${cfg.language || "language"} practice session with
     }
     return h("div", { style: { position: "absolute", inset: 0, zIndex: 7, display: "flex", flexDirection: "column", background: "#06060F", color: "#E8E0D2", paddingTop: "env(safe-area-inset-top, 0px)", paddingBottom: "env(safe-area-inset-bottom, 0px)" } },
       h("div", { style: { display: "flex", alignItems: "center", gap: 12, padding: "12px 16px", borderBottom: "1px solid rgba(180,150,120,0.12)" } },
-        h(CCut, { as: "button", onClick: onClose, "aria-label": "Back", style: { width: 40, height: 40, borderRadius: "50%", border: "1px solid rgba(255,255,255,0.35)", background: "rgba(6,6,15,0.55)", color: "#F4EFE6", fontSize: 18, cursor: "pointer" } }, "←"),
+        chamferBackBtn(onClose, { size: 40, bg: "rgba(6,6,15,0.55)", color: "#F4EFE6", border: "rgba(255,255,255,0.35)", fontSize: 18 }),
         h("div", { style: { minWidth: 0 } },
           h("div", { style: { fontFamily: "Cinzel, serif", fontSize: 16, letterSpacing: 1.5, color: acc } }, (data && data.nativeName && data.nativeName !== lang) ? lang + " · " + data.nativeName : lang),
           h("div", { style: { fontSize: 10, color: "rgba(200,190,170,0.5)", fontStyle: "italic" } }, "Custom language · with " + tel.name))),
@@ -34905,7 +34913,7 @@ Convert this into a precise, structured clothing/outfit description optimized fo
     }, []);
     return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", background: "#06060F" }, children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { padding: "14px 20px 10px", borderBottom: "1px solid rgba(255,255,255,0.05)", display: "flex", alignItems: "center", justifyContent: "space-between", flexShrink: 0 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { onClick: onExit, style: { width: 36, height: 36, borderRadius: "50%", border: "1px solid rgba(255,255,255,0.3)", background: "rgba(10,6,20,0.6)", color: "rgba(255,255,255,0.9)", fontSize: 18, cursor: "pointer", padding: 0 }, children: "\u2190" }),
+        chamferBackBtn(onExit, { size: 36, bg: "rgba(10,6,20,0.6)", color: "rgba(255,255,255,0.9)", border: "rgba(255,255,255,0.3)", fontSize: 18 }),
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { fontSize: 9, letterSpacing: 2, color: "rgba(200,190,170,0.35)", fontFamily: "Cinzel, serif" }, children: "MY TEL\u014CS" }),
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { width: 18 } })
       ] }),
@@ -36167,7 +36175,7 @@ Convert this into a precise, structured clothing/outfit description optimized fo
     var hand = function (cards, hole) { return (0, J.jsx)("div", { style: { display: "flex", gap: 8, justifyContent: "center", minHeight: 74, flexWrap: "wrap" }, children: cards.map(function (c, i) { return (0, J.jsx)(BjCard, { c: c, hidden: hole && i === 1 }, i); }) }); };
     var label = function (t, v) { return (0, J.jsxs)("div", { style: { textAlign: "center", fontFamily: cin, fontSize: 10, letterSpacing: 3, color: "rgba(240,234,224,0.6)", margin: "14px 0 8px" }, children: [t, v ? "  " + v : ""] }); };
     return (0, J.jsxs)("div", { style: { position: "absolute", inset: 0, zIndex: 11, background: "radial-gradient(ellipse at 50% 35%, #12402f 0%, #0a2219 55%, #06060F 100%)", overflow: "hidden" }, children: [
-      (0, J.jsx)("button", { "aria-label": "Back", onClick: onBack, style: { position: "absolute", top: "calc(14px + env(safe-area-inset-top, 0px))", left: 14, zIndex: 6, width: 40, height: 40, borderRadius: "50%", border: "1px solid rgba(255,255,255,0.35)", background: "rgba(0,0,0,0.45)", color: "#fff", fontSize: 18, cursor: "pointer" }, children: "←" }),
+      chamferBackBtn(onBack, { size: 40, bg: "rgba(0,0,0,0.45)", color: "#fff", border: "rgba(255,255,255,0.35)", fontSize: 18, style: { position: "absolute", top: "calc(14px + env(safe-area-inset-top, 0px))", left: 14, zIndex: 6 } }),
       (0, J.jsxs)("div", { style: { position: "absolute", inset: 0, overflowY: "auto", padding: "calc(66px + env(safe-area-inset-top, 0px)) 18px calc(24px + env(safe-area-inset-bottom, 0px))", color: "#F0EAE0" }, children: [
         (0, J.jsx)("div", { style: { fontFamily: cin, fontSize: 9, letterSpacing: 3, color: gold, textAlign: "center" }, children: casinoName.toUpperCase() }),
         (0, J.jsx)("div", { style: { fontFamily: cin, fontSize: 22, textAlign: "center", margin: "4px 0 2px" }, children: "Blackjack" }),
@@ -36262,7 +36270,7 @@ Convert this into a precise, structured clothing/outfit description optimized fo
     return (0, J.jsxs)("div", { style: { position: "absolute", inset: 0, zIndex: 10, background: "#06060F", overflow: "hidden" }, children: [
       (0, J.jsx)("div", { style: { position: "absolute", inset: 0, backgroundImage: "url(" + venue.interior + ")", backgroundSize: "cover", backgroundPosition: "center", filter: "brightness(0.5)" } }),
       (0, J.jsx)("div", { style: { position: "absolute", inset: 0, background: "linear-gradient(180deg, rgba(6,6,15,0.55) 0%, rgba(6,6,15,0.35) 30%, rgba(6,6,15,0.9) 100%)" } }),
-      (0, J.jsx)("button", { "aria-label": "Back", onClick: onBack, style: { position: "absolute", top: "calc(14px + env(safe-area-inset-top, 0px))", left: 14, zIndex: 6, width: 40, height: 40, borderRadius: "50%", border: "1px solid rgba(255,255,255,0.35)", background: "rgba(10,6,20,0.55)", color: "#F0EAE0", fontSize: 18, cursor: "pointer" }, children: "←" }),
+      chamferBackBtn(onBack, { size: 40, bg: "rgba(10,6,20,0.55)", color: "#F0EAE0", border: "rgba(255,255,255,0.35)", fontSize: 18, style: { position: "absolute", top: "calc(14px + env(safe-area-inset-top, 0px))", left: 14, zIndex: 6 } }),
       (0, J.jsxs)("div", { style: { position: "absolute", inset: 0, overflowY: "auto", WebkitOverflowScrolling: "touch", padding: "calc(70px + env(safe-area-inset-top, 0px)) 18px calc(28px + env(safe-area-inset-bottom, 0px))" }, children: [
         (0, J.jsx)("div", { style: { fontFamily: cin, fontSize: 9, letterSpacing: 3, color: gold }, children: "SOLIS · CASINO" }),
         (0, J.jsx)("div", { style: { fontFamily: cin, fontSize: 24, color: "#F0EAE0", margin: "6px 0 14px", lineHeight: 1.15 }, children: venue.name }),
@@ -36295,7 +36303,7 @@ Convert this into a precise, structured clothing/outfit description optimized fo
     const venues = WORLD_VENUES[world] || {};
     const cluster = step?.clusterId ? clusters.find((c) => c.id === step.clusterId) : null;
     const venue = step?.venueId ? venues[step.venueId] : null;
-    const backBtn = (onClick) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { onClick, style: { position: "absolute", top: "calc(14px + env(safe-area-inset-top, 0px))", left: 14, zIndex: 5, width: 40, height: 40, borderRadius: "50%", border: "1px solid rgba(255,255,255,0.35)", background: "rgba(10,6,20,0.7)", backdropFilter: "blur(8px)", color: "#fff", fontSize: 22, lineHeight: "38px", padding: 0, textAlign: "center", cursor: "pointer" }, children: "\u2190" });
+    const backBtn = (onClick) => chamferBackBtn(onClick, { size: 40, bg: "rgba(10,6,20,0.7)", color: "#fff", border: "rgba(255,255,255,0.35)", fontSize: 22, backdrop: "blur(8px)", style: { position: "absolute", top: "calc(14px + env(safe-area-inset-top, 0px))", left: 14, zIndex: 5 } });
     if (step?.stage === "zoom" && cluster && cluster.buttons) {
       const open = (vId) => {
         const v = venues[vId];
@@ -36562,10 +36570,10 @@ Convert this into a precise, structured clothing/outfit description optimized fo
         onClick: onImageClick,
         maxUpscale: venue.maxUpscale || 999,
         chrome: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { onClick: (e) => {
+          chamferBackBtn((e) => {
             e.stopPropagation();
             handleBack();
-          }, style: { position: "absolute", top: "calc(14px + env(safe-area-inset-top, 0px))", left: 14, zIndex: 6, width: 40, height: 40, borderRadius: "50%", border: "1px solid rgba(255,255,255,0.35)", background: "rgba(10,6,20,0.7)", backdropFilter: "blur(8px)", color: "#fff", fontSize: 22, lineHeight: "38px", padding: 0, textAlign: "center", cursor: "pointer" }, children: "\u2190" }),
+          }, { size: 40, bg: "rgba(10,6,20,0.7)", color: "#fff", border: "rgba(255,255,255,0.35)", fontSize: 22, backdrop: "blur(8px)", style: { position: "absolute", top: "calc(14px + env(safe-area-inset-top, 0px))", left: 14, zIndex: 6 } }),
           world && !showInfo && !photoOpen && venue.interior && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { "aria-label": "Take a photo", onClick: (e) => { e.stopPropagation(); setPhotoOpen(true); }, style: { position: "absolute", right: 14, bottom: 28, zIndex: 6, width: 46, height: 46, borderRadius: "50%", border: "1px solid rgba(255,255,255,0.4)", background: "rgba(10,6,20,0.62)", color: "#EEE8DD", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("svg", { width: 22, height: 22, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.6, children: [ /* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: "M4 8h3l1.6-2.4h6.8L17 8h3v11H4z" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", { cx: 12, cy: 13, r: 3.6 }) ] }) }),
           photoOpen && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(VenuePhotoSheet, { venue, venueId, world, avatarSpecies, onClose: () => setPhotoOpen(false) }),
           venue.gate === "sivaad" && member !== null && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { position: "absolute", top: 16, right: 16, zIndex: 6, padding: "5px 10px", borderRadius: 6, background: "rgba(10,6,20,0.65)", border: `1px solid ${member ? "rgba(232,184,74,0.6)" : "rgba(255,255,255,0.2)"}`, color: member ? "#E8B84A" : "rgba(230,222,205,0.75)", fontSize: 9, letterSpacing: 1.5, fontFamily: "Cinzel, serif" }, children: member ? "\u2726 RESIDENT" : "RESIDENTS ONLY" }),
@@ -37510,7 +37518,7 @@ Write a complete roleplay system prompt in the voice of instructions to the AI (
     }
     return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }, children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { padding: "14px 20px 10px", borderBottom: "1px solid rgba(255,255,255,0.05)", display: "flex", alignItems: "center", justifyContent: "space-between", flexShrink: 0 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { onClick: () => step > 1 ? setStep((s) => s - 1) : onExit(), style: { width: 36, height: 36, borderRadius: "50%", border: "1px solid rgba(255,255,255,0.3)", background: "rgba(10,6,20,0.6)", color: "rgba(255,255,255,0.9)", fontSize: 18, cursor: "pointer", padding: 0 }, children: "\u2190" }),
+        chamferBackBtn(() => step > 1 ? setStep((s) => s - 1) : onExit(), { size: 36, bg: "rgba(10,6,20,0.6)", color: "rgba(255,255,255,0.9)", border: "rgba(255,255,255,0.3)", fontSize: 18 }),
         /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { fontSize: 9, letterSpacing: 2, color: "rgba(200,190,170,0.35)", fontFamily: "Cinzel, serif" }, children: [
           editingTelo ? `EDITING ${editingTelo.toUpperCase()}` : "NEW TEL\u014CSIAN",
           " \xB7 STEP ",
@@ -38098,7 +38106,7 @@ He glances toward the window where the Aston Martin is parked crooked at the cur
         setSaved(true); setErr(""); onSaved(next.avatarData);
       } catch (e) { setErr("The image could not be saved to your profile."); }
     }
-    var back = h("button", { onClick: onExit, style: { width: 34, height: 34, border: "1px solid rgba(255,255,255,0.15)", background: "rgba(255,255,255,0.05)", color: "#EEE8DD", cursor: "pointer", fontSize: 16, clipPath: "polygon(7px 0, calc(100% - 7px) 0, 100% 7px, 100% calc(100% - 7px), calc(100% - 7px) 100%, 7px 100%, 0 calc(100% - 7px), 0 7px)" } }, "←");
+    var back = echoBack(onExit);
     var body;
     if (has) {
       body = h("div", null,
@@ -38203,9 +38211,26 @@ He glances toward the window where the Aston Martin is parked crooked at the cur
     if (bmp.close) bmp.close();
     return await new Promise(function (res, rej) { c.toBlob(function (b) { b ? res(b) : rej(new Error("export failed")); }, "image/png"); });
   }
-  function echoBack(onClick) {
-    return import_react.createElement("button", { onClick: onClick, "aria-label": "Back", style: { width: 34, height: 34, border: "1px solid rgba(255,255,255,0.15)", background: "rgba(255,255,255,0.05)", color: "#EEE8DD", cursor: "pointer", fontSize: 16, clipPath: "polygon(7px 0, calc(100% - 7px) 0, 100% 7px, 100% calc(100% - 7px), calc(100% - 7px) 100%, 7px 100%, 0 calc(100% - 7px), 0 7px)" } }, "←");
+  // Chamfered back button. The diagonal corners are outlined by an SVG stroke, so the border survives the corner cut and a translucent
+  // fill / backdrop blur still works when the button sits over a picture. o: size, bg, color, border, fontSize, backdrop, style (position etc).
+  function chamferBackBtn(onClick, o) {
+    var h = import_react.createElement; o = o || {};
+    var sz = o.size || 40, c = Math.round(sz * 0.18), e = sz - 0.5, k = sz - c;
+    var clip = "polygon(" + c + "px 0, calc(100% - " + c + "px) 0, 100% " + c + "px, 100% calc(100% - " + c + "px), calc(100% - " + c + "px) 100%, " + c + "px 100%, 0 calc(100% - " + c + "px), 0 " + c + "px)";
+    var pts = [c, 0.5, k, 0.5, e, c, e, k, k, e, c, e, 0.5, k, 0.5, c].reduce(function (a, v, n) { return a + (n % 2 ? "," : (n ? " " : "")) + v; }, "");
+    var st = Object.assign({ position: "relative", width: sz, height: sz, padding: 0, border: "none", background: o.bg || "rgba(255,255,255,0.05)", color: o.color || "#EEE8DD", fontSize: o.fontSize || 18, lineHeight: 1, cursor: "pointer", clipPath: clip, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, WebkitTapHighlightColor: "transparent" }, o.backdrop ? { backdropFilter: o.backdrop, WebkitBackdropFilter: o.backdrop } : {}, o.style || {});
+    return h("button", { onClick: onClick, "aria-label": "Back", style: st },
+      h("svg", { width: sz, height: sz, viewBox: "0 0 " + sz + " " + sz, "aria-hidden": "true", style: { position: "absolute", inset: 0, pointerEvents: "none" } }, h("polygon", { points: pts, fill: "none", stroke: o.border || "rgba(255,255,255,0.3)", strokeWidth: 1 })),
+      h("span", { style: { position: "relative" } }, "\u2190"));
   }
+
+  function echoBack(onClick) {
+    var h = import_react.createElement;
+    // Drawn with ChamferBox so the diagonal corners carry the border (a bare clip-path cuts the border away at the corners).
+    return h(ChamferBox, { size: "sm", borderColor: "rgba(255,255,255,0.28)", fillColor: "rgba(255,255,255,0.05)", onClick: onClick, style: { width: 40, height: 40, flexShrink: 0, cursor: "pointer", WebkitTapHighlightColor: "transparent" } },
+      h("div", { role: "button", "aria-label": "Back", style: { width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "#EEE8DD", fontSize: 18, lineHeight: 1 } }, "\u2190"));
+  }
+
 
   function EchoViewer(props) {
     var R = import_react, h = R.createElement, accent = T("123,94,167", true), img = props.img, collage = img.format === "collage";
@@ -38384,7 +38409,7 @@ He glances toward the window where the Aston Martin is parked crooked at the cur
       newOpen ? h("div", { key: "nw", style: { padding: "14px 16px 0" } },
         h("div", { style: { display: "flex", gap: 8 } },
           btn("CREATE NEW IMAGE", props.onCreate),
-          btn(file ? "CHANGE PICTURE" : "UPLOAD A PICTURE", function () { fileRef.current && fileRef.current.click(); })),
+          prof && prof.canUpload ? btn(file ? "CHANGE PICTURE" : "UPLOAD A PICTURE", function () { fileRef.current && fileRef.current.click(); }) : null),
         h("input", { ref: fileRef, type: "file", accept: "image/*", style: { display: "none" }, onChange: function (e) { pick(e.target.files && e.target.files[0]); e.target.value = ""; } }),
         preview ? h("div", { style: { marginTop: 12 } },
           h("div", { style: { lineHeight: 0, clipPath: ECHO_CUT_LG, maxHeight: 360, overflow: "hidden" } }, h("img", { src: preview, alt: "", style: { width: "100%", display: "block", objectFit: "cover" } })),
@@ -38423,6 +38448,9 @@ He glances toward the window where the Aston Martin is parked crooked at the cur
     var promptS = S(""), prompt = promptS[0], setPrompt = promptS[1];
     var dirS = S(""), dir = dirS[0], setDir = dirS[1];
     var refsS = S([]), selRefs = refsS[0], setSelRefs = refsS[1];
+    var rqS = S(""), refQuery = rqS[0], setRefQuery = rqS[1];
+    var rsS = S("recent"), refSort = rsS[0], setRefSort = rsS[1];
+    var rtS = S(false), refsTouched = rtS[0], setRefsTouched = rtS[1];
     var adultS = S(false), adult = adultS[0], setAdult = adultS[1];
     var quoteS = S(null), quote = quoteS[0], setQuote = quoteS[1];
     var qErrS = S(""), qErr = qErrS[0], setQErr = qErrS[1];
@@ -38462,6 +38490,48 @@ He glances toward the window where the Aston Martin is parked crooked at the cur
     var original = refineImg && refineImg.refinedFrom && opts ? opts.images.filter(function (i) { return i.id === refineImg.refinedFrom; })[0] : null;
     var isCollage = refineImg ? refineImg.format === "collage" : fmt === "collage";
     var maxRefs = (opts ? opts.maxRefs : 3) - (refineImg ? 1 : 0);
+    function namedIn(text, nm) {
+      var at = text.indexOf(nm);
+      while (at >= 0) {
+        var before = at === 0 ? " " : text.charAt(at - 1), after = at + nm.length >= text.length ? " " : text.charAt(at + nm.length);
+        if (!/[a-z0-9]/.test(before) && !/[a-z0-9]/.test(after)) return true;
+        at = text.indexOf(nm, at + 1);
+      }
+      return false;
+    }
+    function toggleRef(ref) {
+      setRefsTouched(true);
+      setSelRefs(function (l) { return l.indexOf(ref) >= 0 ? l.filter(function (x) { return x !== ref; }) : l.length < maxRefs ? l.concat([ref]) : l; });
+    }
+    function teloRecFor(r) {
+      if (r.source !== "telo" || String(r.kind).indexOf("telo~") !== 0) return null;
+      return telosians.filter(function (t) { return teloImageScopeId(t.firstName) === r.kind.slice(5); })[0] || null;
+    }
+    function refName(r) {
+      if (r.source === "avatar") return userProfile.name || "You";
+      if (r.source === "telo") { var rec = teloRecFor(r); return rec ? (rec.firstName || "Telōsian") : (r.kind === "telo" ? "First Telōsian" : r.kind.slice(5).replace(/-[a-z0-9]+$/, "").replace(/-/g, " ")); }
+      return "Photo";
+    }
+    var rosterAll = opts ? opts.refs.map(function (r) { return { r: r, name: refName(r), tag: r.source === "avatar" ? "YOU" : r.source === "telo" ? "TELŌSIAN" : "PHOTO" }; }) : [];
+    var rq = refQuery.trim().toLowerCase();
+    var rosterView = rosterAll.filter(function (it) { return !rq || it.name.toLowerCase().indexOf(rq) >= 0; }).sort(function (a, b) {
+      return refSort === "alpha" ? a.name.localeCompare(b.name) : (b.r.createdAt || 0) - (a.r.createdAt || 0);
+    });
+    // Defaults, until the user picks by hand: the avatar, plus any Telōsian named in the scene.
+    R.useEffect(function () {
+      if (!opts || refsTouched || refineImg) return;
+      var want = [];
+      var av = opts.refs.filter(function (r) { return r.source === "avatar"; })[0];
+      if (av) want.push(av.ref);
+      var text = (prompt + " " + dir).toLowerCase();
+      opts.refs.forEach(function (r) {
+        if (r.source !== "telo") return;
+        var nm = refName(r).toLowerCase();
+        if (nm && nm.length > 1 && namedIn(text, nm)) want.push(r.ref);
+      });
+      want = want.slice(0, maxRefs);
+      setSelRefs(function (l) { return l.length === want.length && l.every(function (x, i) { return x === want[i]; }) ? l : want; });
+    }, [opts, prompt, dir, telosians, refsTouched]);
 
     R.useEffect(function () {
       setQuote(null); setQErr(""); setConf(false);
@@ -38506,14 +38576,14 @@ He glances toward the window where the Aston Martin is parked crooked at the cur
           var blob = await TelosImg.prepPhoto(files[i]);
           var r = await TelosImg.call("/api/echo/refs", { method: "POST", headers: { "x-certify": certRef.current, "content-type": "image/jpeg" }, body: blob });
           if (!alive.current) return;
-          setSelRefs(function (l) { return l.length < maxRefs ? l.concat([r.ref]) : l; });
+          setRefsTouched(true); setSelRefs(function (l) { return l.length < maxRefs ? l.concat([r.ref]) : l; });
         } catch (e) { setMsg(echoMsg(e)); }
       }
       setCertOpen(false); await load();
     }
     async function removeRef(ref) {
       try { await TelosImg.call("/api/echo/refs/" + ref.slice(2), { method: "DELETE" }); } catch (e) { /* already gone */ }
-      setSelRefs(function (l) { return l.filter(function (x) { return x !== ref; }); }); await load();
+      setRefsTouched(true); setSelRefs(function (l) { return l.filter(function (x) { return x !== ref; }); }); await load();
     }
     var label = function (t, sub) { return h("div", { style: { marginTop: 22, marginBottom: 8 } }, h("div", { style: { fontFamily: "Cinzel, serif", fontSize: 11, letterSpacing: 2, color: "rgba(200,190,170,0.55)" } }, t), sub ? h("div", { style: { fontSize: 11, color: "rgba(200,190,170,0.4)", fontStyle: "italic", lineHeight: 1.5, marginTop: 3 } }, sub) : null); };
     var pick = function (key, text, sel, onClick, sub, extra) {
@@ -38563,16 +38633,22 @@ He glances toward the window where the Aston Martin is parked crooked at the cur
           h("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10 } }, openWorlds.map(function (w) { return pick(w, w, effWorld === w, function () { setWorld(w); setSubPick(null); }); })),
           subOpts.length ? h("div", null, label("WHERE IN MARIS", "The Outpost sits above the water, the Deep below."),
             h("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 } }, subOpts.map(function (o) { return pick("sub" + o[0], o[1], effSub === o[0], function () { setSubPick(o[0]); }, o[2]); }))) : null) : null,
-        label("REFERENCES (UP TO " + maxRefs + ")", "Your avatar, your Telōsians, or photos you add. They keep faces and looks consistent."),
-        h("div", { style: { display: "flex", flexWrap: "wrap", gap: 10 } },
-          opts.refs.map(function (r) {
-            var sel = selRefs.indexOf(r.ref) >= 0, src = r.ref[0] === "i" ? "/api/images/" + r.ref.slice(2) : "/api/echo/refs/" + r.ref.slice(2) + "/image";
-            var cap = r.source === "avatar" ? "YOU" : r.source === "telo" ? (r.kind === "telo" ? "FIRST TELŌSIAN" : r.kind.slice(5).toUpperCase().slice(0, 10)) : "PHOTO";
-            return h(ChamferBox, { key: r.ref, size: "sm", borderColor: sel ? accent + "99" : "rgba(255,255,255,0.08)", fillColor: sel ? accent + "40" : "rgba(10,6,20,0.5)", glowColor: sel ? accent + "33" : null, selected: sel, onClick: function () { setSelRefs(function (l) { return l.indexOf(r.ref) >= 0 ? l.filter(function (x) { return x !== r.ref; }) : l.length < maxRefs ? l.concat([r.ref]) : l; }); }, style: { width: 74, cursor: "pointer", WebkitTapHighlightColor: "transparent" } },
-              h("div", { style: { padding: 4 } }, h("div", { style: { lineHeight: 0, clipPath: ECHO_CUT } }, h("img", { src: src, alt: cap, style: { width: "100%", aspectRatio: "2 / 3", objectFit: "cover", display: "block" } })), h("div", { style: { marginTop: 4, fontSize: 8, letterSpacing: 1, textAlign: "center", color: "rgba(200,190,170,0.6)", fontFamily: "Cinzel, serif" } }, cap),
+        label("YOUR ROSTER (SELECT UP TO " + maxRefs + ")", "Swipe through your avatar and Telōsians, or add a photo. Whoever you select keeps their face in the picture. " + selRefs.length + " of " + maxRefs + " selected."),
+        h("div", { style: { display: "flex", gap: 8, alignItems: "center", marginBottom: 10, width: 0, minWidth: "100%", boxSizing: "border-box" } },
+          h("div", { style: { flex: 1, minWidth: 0 } }, h(ChamferField, { size: "sm", activeBorderColor: accent + "AA" }, h("input", { value: refQuery, onChange: function (e) { setRefQuery(e.target.value); }, placeholder: "Search by name", style: { width: "100%", boxSizing: "border-box", padding: "10px 12px", border: "none", outline: "none", background: "transparent", color: "#EEE8DD", fontSize: 13 } }))),
+          h(ChamferBtn, { size: "sm", variant: refSort === "recent" ? "primary" : "ghost", accentColor: accent, onClick: function () { setRefSort("recent"); }, style: { flex: "0 0 auto", width: 84, padding: "9px 0", fontSize: 10 } }, "RECENT"),
+          h(ChamferBtn, { size: "sm", variant: refSort === "alpha" ? "primary" : "ghost", accentColor: accent, onClick: function () { setRefSort("alpha"); }, style: { flex: "0 0 auto", width: 64, padding: "9px 0", fontSize: 10 } }, "A\u2013Z")),
+        h("div", { style: { display: "flex", gap: 10, overflowX: "auto", overflowY: "hidden", scrollSnapType: "x mandatory", WebkitOverflowScrolling: "touch", paddingBottom: 6, width: 0, minWidth: "100%", boxSizing: "border-box" } },
+          rosterView.map(function (it) {
+            var r = it.r, sel = selRefs.indexOf(r.ref) >= 0, src = r.ref[0] === "i" ? "/api/images/" + r.ref.slice(2) : "/api/echo/refs/" + r.ref.slice(2) + "/image";
+            return h(ChamferBox, { key: r.ref, size: "sm", borderColor: sel ? accent + "99" : "rgba(255,255,255,0.08)", fillColor: sel ? accent + "40" : "rgba(10,6,20,0.5)", glowColor: sel ? accent + "33" : null, selected: sel, onClick: function () { toggleRef(r.ref); }, style: { flex: "0 0 132px", scrollSnapAlign: "start", cursor: "pointer", WebkitTapHighlightColor: "transparent" } },
+              h("div", { style: { padding: 6 } }, h("div", { style: { lineHeight: 0, clipPath: ECHO_CUT } }, h("img", { src: src, alt: it.name, loading: "lazy", style: { width: "100%", aspectRatio: "2 / 3", objectFit: "cover", objectPosition: "50% 0%", display: "block" } })),
+                h("div", { style: { marginTop: 6, fontSize: 11, letterSpacing: 1, textAlign: "center", color: sel ? "#EEE8DD" : "rgba(225,215,195,0.8)", fontFamily: "Cinzel, serif", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, it.name),
+                h("div", { style: { marginTop: 2, fontSize: 8, letterSpacing: 1, textAlign: "center", color: sel ? accent : "rgba(200,190,170,0.5)", fontFamily: "Cinzel, serif" } }, sel ? "SELECTED" : it.tag),
                 r.source === "upload" ? h("div", { onClick: function (e) { e.stopPropagation(); removeRef(r.ref); }, style: { marginTop: 3, fontSize: 8, textAlign: "center", color: "#E58A8A", letterSpacing: 1 } }, "REMOVE") : null));
           }),
-          opts.config.allowPhotoUploads ? h(ChamferBox, { size: "sm", borderColor: "rgba(255,255,255,0.12)", fillColor: "rgba(10,6,20,0.5)", onClick: function () { setCertOpen(!certOpen); }, style: { width: 74, cursor: "pointer", WebkitTapHighlightColor: "transparent" } }, h("div", { style: { padding: "34px 4px", textAlign: "center", fontFamily: "Cinzel, serif", fontSize: 10, letterSpacing: 1, color: "#C8BFAA" } }, "+ PHOTO")) : null),
+          opts.config.allowPhotoUploads ? h(ChamferBox, { size: "sm", borderColor: "rgba(255,255,255,0.12)", fillColor: "rgba(10,6,20,0.5)", onClick: function () { setCertOpen(!certOpen); }, style: { flex: "0 0 132px", alignSelf: "flex-start", scrollSnapAlign: "start", cursor: "pointer", WebkitTapHighlightColor: "transparent" } }, h("div", { style: { padding: "22px 4px", textAlign: "center", fontFamily: "Cinzel, serif", fontSize: 10, letterSpacing: 1, color: "#C8BFAA" } }, "+ PHOTO")) : null),
+        rosterView.length === 0 && opts.refs.length > 0 ? h("div", { style: { marginTop: 8, fontSize: 12, color: "rgba(200,190,170,0.5)" } }, "No one matches that name.") : null,
         certOpen ? h(ChamferBox, { size: "sm", borderColor: "rgba(255,255,255,0.1)", fillColor: "rgba(10,6,20,0.6)", style: { marginTop: 10 } }, h("div", { style: { padding: 12 } },
           h("div", { style: { fontSize: 11, color: "rgba(230,222,205,0.8)", lineHeight: 1.5, marginBottom: 10 } }, "Who is in the photo? Only adults, and only people who agree to it."),
           [["self", "It is me"], ["permission", "I have their permission"], ["rights", "My own character"]].map(function (c) { return h("div", { key: c[0], style: { marginBottom: 8 } }, h(ChamferBtn, { size: "sm", variant: "ghost", accentColor: accent, onClick: function () { certRef.current = c[0]; if (fileRef.current) fileRef.current.click(); }, style: { width: "100%", fontSize: 11 } }, c[1])); }),
@@ -38721,7 +38797,7 @@ He glances toward the window where the Aston Martin is parked crooked at the cur
     };
     return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { position: "fixed", inset: 0, zIndex: 100, background: "#06060F", overflowY: "auto", animation: "fadeUp 0.2s ease" }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { padding: "20px 20px 100px" }, children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 12, marginBottom: 24 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { onClick: onExit, style: { width: 34, height: 34, borderRadius: "50%", border: "1px solid rgba(255,255,255,0.15)", background: "rgba(255,255,255,0.05)", color: "rgba(230,222,205,0.8)", fontSize: 16, cursor: "pointer" }, children: "\u2190" }),
+        chamferBackBtn(onExit, { size: 34, bg: "rgba(255,255,255,0.05)", color: "rgba(230,222,205,0.8)", border: "rgba(255,255,255,0.15)", fontSize: 16 }),
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { fontFamily: "Cinzel, serif", fontSize: 20, color: "#EEE8DD" }, children: "Settings" })
       ] }),
       onOpenAvatarImage ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChamferBtn, { size: "md", variant: "ghost", accentColor: T("123,94,167", true), style: { width: "100%", marginBottom: 16, padding: "14px 16px", letterSpacing: 2, fontSize: 12 }, onClick: onOpenAvatarImage, children: "AVATAR IMAGE" }) : null,

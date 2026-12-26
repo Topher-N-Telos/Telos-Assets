@@ -1,12 +1,33 @@
 /** Local stand-in for api.openai.com/v1/images/*. Records what the Worker sent; never contacts OpenAI. */
 import http from 'node:http';
 import { makePng } from './png.mjs';
+import { decodePng, encodePng } from '../../src/png.mjs';
+const dataUri = (u) => Buffer.from(String(u).split(',')[1] ?? '', 'base64');
+/** Mock Runware inpaint: returns the seed with the masked (white) pixels painted and +1 drift elsewhere, like a diffusion round trip. */
+async function mockInpaint(task) {
+  const src = await decodePng(dataUri(task.inputs.seedImage)), msk = await decodePng(dataUri(task.inputs.maskImage));
+  const d = new Uint8Array(src.data);
+  for (let p = 0; p < src.width * src.height; p++) for (let c = 0; c < 3; c++) { const i = p * src.channels + c; d[i] = msk.data[p * msk.channels] >= 128 ? 238 : Math.min(255, d[i] + 1); }
+  return Buffer.from(await encodePng({ width: src.width, height: src.height, channels: src.channels, data: d }));
+}
 export function startMock(port = 8799) {
-  const log = [];
+  const log = [], rwLog = [], modLog = [];
   const server = http.createServer((req, res) => {
     const chunks = [];
     req.on('data', (c) => chunks.push(c));
     req.on('end', () => {
+      if (req.url === '/runware' && req.method === 'POST') {   // Runware stand-in: async acknowledgment, then getResponse returns the edited image
+        const [task] = JSON.parse(Buffer.concat(chunks).toString());
+        const send = (body) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(body)); };
+        if (req.headers.authorization !== 'Bearer mock-rw') { res.statusCode = 401; return send({ errors: [{ code: 'invalidApiKey', status: 'error' }] }); }
+        if (task.taskType === 'imageInference') { rwLog.push(task); return send({ data: [{ taskType: 'imageInference', taskUUID: task.taskUUID, status: 'processing' }] }); }
+        const orig = rwLog.find((t) => t.taskUUID === task.taskUUID);
+        return mockInpaint(orig).then((png) => send({ data: [{ taskType: 'imageInference', taskUUID: task.taskUUID, status: 'success', imageBase64Data: png.toString('base64'), cost: 0.0187 }] }));
+      }
+      if (req.url === '/v1/moderations' && req.method === 'POST') {   // OpenAI moderation stand-in
+        modLog.push({ auth: req.headers.authorization, bytes: Buffer.concat(chunks).length });
+        res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify({ results: [{ flagged: false, category_scores: { sexual: 0.01, violence: 0.01 } }] }));
+      }
       if (req.url === '/__log') { res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify(log)); }
       const raw = Buffer.concat(chunks).toString('latin1');
       const multipart = (req.headers['content-type'] || '').startsWith('multipart/');
@@ -25,5 +46,5 @@ export function startMock(port = 8799) {
       }), 150);
     });
   });
-  return new Promise((r) => server.listen(port, '127.0.0.1', () => r({ server, log })));
+  return new Promise((r) => server.listen(port, '127.0.0.1', () => r({ server, log, rwLog, modLog })));
 }

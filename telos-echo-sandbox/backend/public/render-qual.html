@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Telos render qualification</title>
+<style nonce="__NONCE__">
+ body{margin:0;background:#14110f;color:#eee;font:15px/1.45 -apple-system,system-ui,sans-serif;padding:16px}
+ h1{font-size:18px;margin:0 0 4px} .sub{color:#aaa;margin:0 0 14px}
+ .card{background:#1f1b18;border:1px solid #3a322c;border-radius:10px;padding:12px;margin:0 0 12px}
+ .row{display:flex;justify-content:space-between;gap:12px;padding:3px 0;border-bottom:1px solid #2c2622}.row:last-child{border:0}.k{color:#aaa}
+ button{background:#c9a24b;color:#1a1408;border:0;border-radius:8px;padding:12px 16px;font-size:16px;font-weight:600;width:100%}
+ button[disabled]{opacity:.45} .imgs{display:grid;grid-template-columns:1fr 1fr;gap:8px} .imgs figure{margin:0}
+ .imgs img{width:100%;border-radius:8px;background:#000;display:block} figcaption{color:#aaa;font-size:13px;margin-top:4px;text-align:center}
+ pre{white-space:pre-wrap;word-break:break-word;font-size:12px;color:#cfc7bd;margin:0}.bad{color:#ff8a7a}.good{color:#8fd694}
+</style></head><body>
+<h1>Regional edit qualification</h1>
+<p><a href="/render-editor">Open regional editor</a></p>
+<p class="sub">Owner only. Nova, bare feet only. One job, one stage.</p>
+<div class="card" id="plan"></div>
+<button id="go" disabled>Loading</button>
+<div class="card" id="status" style="margin-top:12px"><span class="k">Not submitted.</span></div>
+<div class="card" id="pics" hidden><div class="imgs"><figure><img id="orig" alt="original"><figcaption>Original</figcaption></figure><figure><img id="edit" alt="edited"><figcaption>Edited</figcaption></figure></div></div>
+<div class="card" id="fid" hidden><pre id="fidtxt"></pre></div>
+<script nonce="__NONCE__">
+const OWNER_API = (p, o) => fetch(p, { credentials: 'same-origin', ...o, headers: { 'x-telos': '1', 'content-type': 'application/json', ...(o && o.headers) } });
+const MODEL = 'runware/rundiffusion:200@100', ASSET = 'nova-shoes';
+const PROMPT = 'Edit only the masked region: put a pair of plain white leather low-top sneakers with white laces and white soles on her two bare feet. Keep the exact foot size, position, angle and the floor shadows. Do not change anything outside the masked region. Fully clothed, nothing else is added.';
+const $ = (id) => document.getElementById(id);
+const row = (k, v) => `<div class="row"><span class="k">${k}</span><span>${v}</span></div>`;
+const email = __EMAIL__, endpoint = `/api/_admin/user/${encodeURIComponent(email)}/render`;
+const KEY = 'render-qual-nova-shoes-v1';
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+const dollars = (n) => typeof n === 'number' ? '$' + n.toFixed(4).replace(/0+$/, '').replace(/\.$/, '') : 'unknown';
+async function read(path) {
+  const r = await OWNER_API(path, { cache: 'no-store' });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r.json();
+}
+function showPlan(v) {
+  $('plan').innerHTML = row('Model', 'Juggernaut Z (rundiffusion:200@100) on Runware')
+    + row('Task', 'regional edit, 1024x1536, 28 steps')
+    + row('Estimated charge (unverified)', dollars(v.estimateUsd))
+    + row('Telōs ledger reservation', dollars(v.reserveUsd))
+    + row('Planning limit (not a provider charge cap)', dollars(v.planningLimitUsd))
+    + row('Runware balance', 'Not checked')
+    + row('Account', esc(email || 'not signed in'));
+}
+async function init() {
+  $('go').disabled = true;
+  if (!email) { $('status').textContent = 'Sign in first.'; return; }
+  try {
+    const v = await read(endpoint);
+    showPlan(v);
+    if (v.job) { await track(v.job); return; }
+    $('status').textContent = v.ready ? 'Local checks passed. Provider balance and live billing not verified.' : 'Not ready: ' + v.reason;
+    $('go').textContent = v.ready ? 'Submit one job (estimated ' + dollars(v.estimateUsd) + ')' : 'Not ready';
+    $('go').disabled = !v.ready;
+  } catch (e) { $('status').textContent = 'Status unavailable. Reload to check; no new job was started by this check.'; }
+}
+$('go').onclick = async () => {
+  $('go').disabled = true; $('status').textContent = 'Submitting...';
+  const body = { idempotencyKey: KEY, renderRequest: { pathway: 'sfw', role: 'regional_edit', modelId: MODEL, usesMask: true }, stageRequests: [{ prompt: PROMPT, qualAsset: ASSET }] };
+  try {
+    const r = await OWNER_API(endpoint, { method: 'POST', body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { $('status').textContent = 'Submission response: ' + (j.error || r.status) + '. Reload to check the saved job.'; return; }
+    if (!j.id) throw new Error('Missing job id');
+    await track(j);
+  } catch (e) {
+    $('status').textContent = 'Submission status unknown. Reload to recover the same job. Do not start another.';
+  }
+};
+async function track(v) {
+  $('go').disabled = true; $('go').textContent = 'Job submitted';
+  const job = v.id;
+  for (let i = 0; i < 120; i++) {
+    const st = v.render?.stages?.[0];
+    const booked = v.usage?.reduce((sum, u) => sum + u.usd, 0) ?? 0;
+    const estimated = v.usage?.some(u => u.estimated);
+    $('status').innerHTML = row('Job', esc(v.state || '')) + row('Job ID', esc(job))
+      + row('Stage', esc(st ? st.state + (st.code ? ' / ' + st.code : '') : ''))
+      + row(estimated ? 'Booked (estimated)' : 'Booked', dollars(booked))
+      + row('Failure', esc(v.failure || v.render?.code || 'none'));
+    if (v.state === 'complete' || v.state === 'failed') { await finish(encodeURIComponent(email), job, v); return; }
+    await new Promise((x) => setTimeout(x, 3000));
+    v = await read(endpoint + '/' + encodeURIComponent(job));
+  }
+  $('status').innerHTML += '<div class="bad">Still running. Reload to resume tracking the same job.</div>';
+}
+async function blobUrl(path) { const r = await OWNER_API(path, { headers: { 'content-type': 'image/png' } }); if (!r.ok) return null; return URL.createObjectURL(await r.blob()); }
+async function finish(email, job, v) {
+  if (v.fidelity) { $('fid').hidden = false; $('fidtxt').textContent = JSON.stringify(v.fidelity, null, 1); }
+  if (v.state !== 'complete') return;
+  const imageId = v.imageId;
+  const [o, e] = await Promise.all([blobUrl(`/api/_admin/user/${email}/render/${job}/original`), imageId ? blobUrl(`/api/images/${imageId}`) : null]);
+  if (o && e) { $('orig').src = o; $('edit').src = e; $('pics').hidden = false; }
+}
+init();
+</script></body></html>

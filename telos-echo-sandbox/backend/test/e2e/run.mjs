@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { startMock } from './mock-openai.mjs';
 import { makePng } from './png.mjs';
 
-const A = 'http://localhost:8787', B = 'http://localhost:8788', C = 'http://localhost:8789', D = 'http://localhost:8790', E = 'http://localhost:8791', W = 'http://localhost:8792', MOCK = 8799;
+const R1 = 'http://localhost:8793', R2 = 'http://localhost:8794', R3 = 'http://localhost:8795', R4 = 'http://localhost:8796', A = 'http://localhost:8787', B = 'http://localhost:8788', C = 'http://localhost:8789', D = 'http://localhost:8790', E = 'http://localhost:8791', W = 'http://localhost:8792', MOCK = 8799;
 let mock, procs = [];
 const OWNER = 'owner@example.com', ALICE = 'alice@example.com', BOB = 'bob@example.com', EVE = 'eve@example.com', CARA = 'cara@example.com';
 const BASE = { OWNER_EMAIL: OWNER, ALLOWED_EMAILS: `${ALICE},${BOB},${CARA}`, DEV_BYPASS_AUTH: 'true', OPENAI_API_BASE: `http://127.0.0.1:${MOCK}/v1`, OPENAI_API_KEY: 'mock-key', MIN_SUBMIT_INTERVAL_MS: 100 };
@@ -27,12 +27,17 @@ function launch(port, vars) {
 }
 before(async () => {
   ({ log: globalThis.mockLog } = mock = await startMock(MOCK));
+  globalThis.rwLog = mock.rwLog; globalThis.modLog = mock.modLog;
   await Promise.all([
     launch(8787, { ...BASE, MAX_USD_PER_DAY: 10, MAX_USD_PER_MONTH: 100 }),
     launch(8788, {}),                                                                   // no auth config at all
     launch(8789, { ...BASE, MAX_USD_PER_DAY: 0.65, EST_USD_PER_CALL: 0.1 }),          // tiny global cap
     launch(8790, { ...BASE, MAX_USD_PER_DAY: 50, MAX_USD_PER_MONTH: 500, MAX_CALLS_PER_DAY_USER: 60 }),           // roomy caps: prebuilt-Telō tests
     launch(8791, { ...BASE, MAX_USD_PER_DAY: 50, MAX_USD_PER_MONTH: 500, MAX_CALLS_PER_DAY_USER: 60, ADULT_BETA_EMAILS: ALICE, SKOL_TEST_ALLOWANCE: 'off', COLLAGE_SKOL_PRICES: JSON.stringify({ 4: 100, 5: 120, 6: 150, 7: 200, 8: 275, 9: 400 }) }),
+    launch(8793, { ...BASE, MAX_USD_PER_DAY: 50, MAX_USD_PER_MONTH: 500, MAX_CALLS_PER_DAY_USER: 60 }),                                                   // planned render jobs: generation on
+    launch(8794, { ...BASE, GENERATION_ENABLED: 'false', MAX_USD_PER_DAY: 50, MAX_USD_PER_MONTH: 500 }),                                              // generation OFF (as staging ships)
+    launch(8795, { ...BASE, SFW_IMAGE_PROVIDER: 'runware', SFW_STAGE_PROVIDERS: 'openai', RUNWARE_API_KEY: 'unused-local', MAX_USD_PER_DAY: 50, MAX_USD_PER_MONTH: 500 }),   // Runware first stage on SFW: must be refused (no output screener)
+    launch(8796, { ...BASE, ECHO_LOW_MODERATION: 'false', MAX_USD_PER_DAY: 0.1, MAX_USD_PER_MONTH: 0.1, EST_USD_PER_CALL: 0.05, MAX_CALLS_PER_DAY_USER: 1, RUNWARE_API_KEY: 'mock-rw', RUNWARE_API_BASE: `http://127.0.0.1:${MOCK}/runware`, SFW_STAGE_PROVIDERS: 'runware', RENDER_STAGING_MODELS: 'runware/rundiffusion:200@100', OUTPUT_SCREENING_PROVIDER: 'openai-moderation', RENDER_MAX_USD_PER_JOB: 0.04, RENDER_MAX_STAGES: 1, RUNWARE_TEST_POLL_MS: 200 }),   // staging-like: the qualified regional-edit specialist
     launch(8792, { ...BASE, MAX_USD_PER_DAY: 50, MAX_USD_PER_MONTH: 500, MAX_CALLS_PER_DAY_USER: 60, ADULT_BETA_EMAILS: ALICE, COLLAGE_SKOL_PRICES: JSON.stringify({ 4: 100, 5: 120, 6: 150, 7: 200, 8: 275, 9: 400 }) })   // Sköl test-allowance wallet (3 nine-panel collages = 1200)   // Echō collage tests (ladder = TEST numbers only)
   ]);
 });
@@ -527,17 +532,20 @@ test('echo: validation fails closed before any provider call or spend', async ()
   await wait(eAlice, ok.json.id);
 });
 
-test('echo: reference photos need certification, are screened, private, usable as references, deletable', async () => {
+test('echo: outside reference photos are owner-only (certified, screened, private, usable, deletable); ordinary accounts cannot upload or reference them', async () => {
+  const pngA = makePng(64, 96, [30, 90, 160]);
+  assert.equal((await eAlice('POST', '/api/echo/refs', pngA, { 'x-certify': 'self' })).json.error, 'PHOTO_UPLOADS_DISABLED');
+  assert.equal((await eAlice('GET', '/api/echo/options')).json.config.allowPhotoUploads, false);
   const png = makePng(64, 96, [30, 90, 160]);
-  assert.equal((await eAlice('POST', '/api/echo/refs', png)).json.error, 'CERTIFICATION_REQUIRED');
-  const up = await eAlice('POST', '/api/echo/refs', png, { 'x-certify': 'self' }); assert.equal(up.status, 200); const ref = up.json.ref;
-  assert.ok((await eAlice('GET', '/api/echo/options')).json.refs.some((r) => r.ref === ref));
+  assert.equal((await eOwner('POST', '/api/echo/refs', png)).json.error, 'CERTIFICATION_REQUIRED');
+  const up = await eOwner('POST', '/api/echo/refs', png, { 'x-certify': 'self' }); assert.equal(up.status, 200); const ref = up.json.ref;
+  assert.ok((await eOwner('GET', '/api/echo/options')).json.refs.some((r) => r.ref === ref));
   assert.equal((await eBob('GET', `/api/echo/refs/${ref.slice(2)}/image`)).status, 404);
-  const before = (await mlog()).length; const q = await quoteFor(eAlice, { panelCount: 4 });
-  const r = await eAlice('POST', '/api/echo/generate', echoBody(q, { refs: [ref] })); assert.equal(r.status, 200, JSON.stringify(r.json)); await wait(eAlice, r.json.id);
+  const before = (await mlog()).length; const q = await quoteFor(eOwner, { panelCount: 4 });
+  const r = await eOwner('POST', '/api/echo/generate', echoBody(q, { refs: [ref] })); assert.equal(r.status, 200, JSON.stringify(r.json)); await wait(eOwner, r.json.id);
   const l = (await mlog()).slice(before)[0]; assert.equal(l.path, '/v1/images/edits'); assert.equal(l.imageParts, 1);
-  assert.equal((await eAlice('DELETE', `/api/echo/refs/${ref.slice(2)}`)).json.ok, true);
-  assert.ok(!(await eAlice('GET', '/api/echo/options')).json.refs.some((r2) => r2.ref === ref));
+  assert.equal((await eOwner('DELETE', `/api/echo/refs/${ref.slice(2)}`)).json.ok, true);
+  assert.ok(!(await eOwner('GET', '/api/echo/options')).json.refs.some((r2) => r2.ref === ref));
 });
 
 test('echo: provider rejection fails the job, refunds the hold, and needs a NEW quote (no automatic paid retry)', async () => {
@@ -625,15 +633,18 @@ test('echo profile: moments from a generated image or an uploaded photo, private
   assert.equal((await eAlice('GET', `/api/echo/posts/${a.json.id}/image`)).status, 200);
   assert.equal((await eBob('GET', `/api/echo/posts/${a.json.id}/image`)).status, 404);
   const png = makePng(64, 96, [30, 90, 160]);
-  assert.equal((await eAlice('POST', '/api/echo/posts/upload', png)).json.error, 'CERTIFICATION_REQUIRED');
-  assert.equal((await eAlice('POST', '/api/echo/posts/upload', Buffer.from('<svg onload=alert(1)>'), { 'x-certify': 'sfw-rights' })).status, 415);
-  const u = await eAlice('POST', '/api/echo/posts/upload', png, { 'x-certify': 'sfw-rights', 'x-caption': encodeURIComponent('Me, on the roof'), 'x-world': 'SOLIS' }); assert.equal(u.status, 200, JSON.stringify(u.json));
-  const p1 = (await eAlice('GET', '/api/echo/profile')).json; assert.equal(p1.counts.posts, 2); assert.equal(p1.posts[0].id, u.json.id); assert.equal(p1.posts[0].caption, 'Me, on the roof'); assert.equal(p1.posts[0].world, 'SOLIS'); assert.equal(p1.posts[1].caption, 'First light in the market.');
+  assert.equal((await eAlice('POST', '/api/echo/posts/upload', png, { 'x-certify': 'sfw-rights' })).json.error, 'PHOTO_UPLOADS_DISABLED');   // library photos are owner-only
+  assert.equal((await eAlice('GET', '/api/echo/profile')).json.canUpload, false);
+  assert.equal((await eOwner('GET', '/api/echo/profile')).json.canUpload, true);
+  assert.equal((await eOwner('POST', '/api/echo/posts/upload', png)).json.error, 'CERTIFICATION_REQUIRED');
+  assert.equal((await eOwner('POST', '/api/echo/posts/upload', Buffer.from('<svg onload=alert(1)>'), { 'x-certify': 'sfw-rights' })).status, 415);
+  const u = await eOwner('POST', '/api/echo/posts/upload', png, { 'x-certify': 'sfw-rights', 'x-caption': encodeURIComponent('Me, on the roof'), 'x-world': 'SOLIS' }); assert.equal(u.status, 200, JSON.stringify(u.json));
+  const p1 = (await eOwner('GET', '/api/echo/profile')).json; assert.equal(p1.counts.posts, 1); assert.equal(p1.posts[0].id, u.json.id); assert.equal(p1.posts[0].caption, 'Me, on the roof'); assert.equal(p1.posts[0].world, 'SOLIS');
   assert.equal((await eBob('GET', '/api/echo/profile')).json.counts.posts, 0);
   assert.equal((await eAlice('POST', `/api/echo/posts/${a.json.id}`, { caption: 'Edited' })).status, 200);
   assert.equal((await eAlice('POST', `/api/echo/posts/${a.json.id}`, { caption: 'z'.repeat(2201) })).json.error, 'CAPTION_TOO_LONG');
   assert.equal((await eAlice('GET', '/api/echo/profile')).json.posts.find((x) => x.id === a.json.id).caption, 'Edited');
-  assert.equal((await eAlice('DELETE', `/api/echo/posts/${u.json.id}`)).json.ok, true); assert.equal((await eAlice('GET', `/api/echo/posts/${u.json.id}/image`)).status, 404);
+  assert.equal((await eOwner('DELETE', `/api/echo/posts/${u.json.id}`)).json.ok, true); assert.equal((await eOwner('GET', `/api/echo/posts/${u.json.id}/image`)).status, 404);
   assert.equal((await eAlice('DELETE', `/api/echo/posts/${a.json.id}`)).json.ok, true);
   assert.equal((await eAlice('GET', '/api/echo/profile')).json.counts.posts, 0);
 });
@@ -648,4 +659,187 @@ test('account state: saved app data is private, size-limited, newest-wins timest
   assert.equal((await eAlice('PUT', '/api/state/big', Buffer.from(JSON.stringify('x'.repeat(2_000_000))), { 'content-type': 'application/json' })).json.error, 'STATE_TOO_LARGE');
   assert.equal((await eAlice('DELETE', '/api/state/' + encodeURIComponent('telos-v1-onboarding-complete'))).json.ok, true);
   assert.equal((await eAlice('GET', '/api/state')).json.items.length, 0);
+});
+
+// ---------- planned multi-stage render jobs: owner-only admission through the real Worker, Durable Objects and ledger (OpenAI mock only) ----------
+const maskB64 = () => makePng(64, 96, [0, 0, 0]).toString('base64');
+const rBody = (over = {}) => ({ idempotencyKey: key(), renderRequest: { pathway: 'sfw', role: 'scene', extraStages: [{ role: 'regional_edit', trigger: 'defect', usesMask: true }] },
+  stageRequests: [{ prompt: 'A lantern-lit market street at dusk, one traveler in a green coat.' }, { prompt: 'Repaint only the masked area: make the coat deep red.', maskPngBase64: maskB64() }], ...over });
+const rApi = (base = R1) => async (m, p, b) => { if (m === 'POST') await sleep(180); return call(base, OWNER, m, `/api/_admin/user/${OWNER}/render${p ?? ''}`, b); };   // clear the per-user minimum submit interval
+const rWait = async (id, base = R1, ms = 30000) => { const end = Date.now() + ms; for (;;) { const j = (await rApi(base)('GET', '/' + id)).json; if (['complete', 'failed'].includes(j.state)) return j; if (Date.now() > end) throw new Error('timeout ' + JSON.stringify(j)); await sleep(250); } };
+const spendToday = async (base = R1) => (await call(base, OWNER, 'GET', '/api/_admin/summary')).json;
+
+test('render admission is owner-only and strictly validated; nothing is reserved or called for a rejected request', async () => {
+  const s0 = await spendToday(), n0 = mockLog.length;
+  const nonOwner = await call(R1, ALICE, 'POST', `/api/_admin/user/${OWNER}/render`, rBody());
+  assert.equal(nonOwner.status, 403); assert.equal(nonOwner.json.error, 'OWNER_ONLY');
+  for (const [name, b, field] of [
+    ['bad key', rBody({ idempotencyKey: 'x' }), 'idempotencyKey'],
+    ['unknown field', rBody({ extra: 1 }), 'body.extra'],
+    ['stage count mismatch', rBody({ stageRequests: [{ prompt: 'only one' }] }), 'stageRequests'],
+    ['missing prompt', rBody({ stageRequests: [{ prompt: ' ' }, { prompt: 'x', maskPngBase64: maskB64() }] }), 'stageRequests.0.prompt'],
+    ['adult surface not reachable', rBody({ stageRequests: [{ prompt: 'x', surface: 'adult' }, { prompt: 'y', maskPngBase64: maskB64() }] }), 'stageRequests.0.surface'],
+    ['mask on a stage that does not use one', rBody({ stageRequests: [{ prompt: 'x', maskPngBase64: maskB64() }, { prompt: 'y', maskPngBase64: maskB64() }] }), 'stageRequests.0.maskPngBase64'],
+    ['mask required but missing', rBody({ stageRequests: [{ prompt: 'x' }, { prompt: 'y' }] }), 'stageRequests.1.maskPngBase64'],
+    ['mask is not a PNG', rBody({ stageRequests: [{ prompt: 'x' }, { prompt: 'y', maskPngBase64: Buffer.from('not a png at all').toString('base64') }] }), 'maskPngBase64']
+  ]) { const r = await rApi()('POST', '', b); assert.equal(r.status, 400, name); assert.equal(r.json.error, 'FIELD_INVALID', name); assert.ok(String(r.json.field).includes(field.split('.').pop()), name + ' ' + r.json.field); }
+  assert.equal(mockLog.length, n0);
+  const s1 = await spendToday(); assert.equal(s1.usdToday, s0.usdToday);
+});
+
+test('render planning refuses unqualified, excluded and unjustified stages before anything is reserved', async () => {
+  const s0 = await spendToday();
+  const tryReq = async (renderRequest, nStages = 1 + (renderRequest.extraStages?.length ?? 0)) => rApi()('POST', '', rBody({ renderRequest, stageRequests: Array.from({ length: nStages }, (_, i) => ({ prompt: 'p' + i, ...(renderRequest.extraStages?.[i - 1]?.usesMask ? { maskPngBase64: maskB64() } : {}) })) }));
+  let r = await tryReq({ pathway: 'sfw', role: 'scene', modelId: 'google/gemini-nano-banana-pro' }); assert.deepEqual([r.status, r.json.error], [400, 'PLAN_MODEL_NOT_ACTIVE']);
+  r = await tryReq({ pathway: 'sfw', role: 'scene', modelId: 'runware/bfl:2@1' }); assert.deepEqual([r.status, r.json.error], [400, 'PLAN_MODEL_EXCLUDED']);
+  r = await tryReq({ pathway: 'sfw', role: 'scene', modelId: 'runware/vendor:flux-lite@1' }); assert.deepEqual([r.status, r.json.error], [400, 'PLAN_MODEL_EXCLUDED']);
+  r = await tryReq({ pathway: 'sfw', role: 'scene', extraStages: [{ role: 'regional_edit' }] }); assert.deepEqual([r.status, r.json.error], [400, 'PLAN_STAGE_TRIGGER_REQUIRED']);
+  r = await tryReq({ pathway: 'sfw', role: 'lora_training' }); assert.equal(r.status, 400);
+  r = await tryReq({ pathway: 'lowmod', role: 'scene' }); assert.deepEqual([r.status, r.json.error], [400, 'FIELD_INVALID']);
+  assert.equal((await spendToday()).usdToday, s0.usdToday);
+});
+
+test('render job, full sequence: admission -> plan -> reservation -> execution -> handoff -> single final image -> ledger settlement', async () => {
+  const s0 = await spendToday(), n0 = mockLog.length, body = rBody();
+  const r = await rApi()('POST', '', body);
+  assert.equal(r.status, 200, JSON.stringify(r.json)); assert.equal(r.json.replay, false); assert.equal(r.json.kind, 'render');
+  assert.deepEqual(r.json.render.stages.map((x) => [x.role, x.provider, x.state]), [['scene', 'openai', 'pending'], ['regional_edit', 'openai', 'pending']]);
+  assert.ok(r.json.reservedUsd >= 0.2);                                              // both stages reserved before any provider call
+  const mid = await spendToday(); assert.ok(mid.usdToday >= s0.usdToday + 0.2 - 1e-6);   // the reservation counts against the day cap immediately
+  const j = await rWait(r.json.id);
+  assert.equal(j.state, 'complete', JSON.stringify(j));
+  assert.deepEqual(j.render.stages.map((x) => [x.state, x.costKind, x.holdsOutput]), [['succeeded', 'billed', false], ['succeeded', 'billed', false]]);   // every stage blob dropped after delivery
+  const calls = mockLog.slice(n0);
+  assert.equal(calls.length, 2);
+  assert.deepEqual([calls[0].path.endsWith('/generations'), calls[0].hasMask], [true, false]);          // stage 0: plain generation
+  assert.deepEqual([calls[1].path.endsWith('/edits'), calls[1].hasMask, calls[1].imageParts], [true, true, 1]);   // stage 1: the handoff image + the mask, as an edit
+  assert.equal(j.usage.length, 2);
+  const img = await rApi()('GET', '/' + r.json.id); assert.ok(img.json.imageId);
+  const bytes = await call(R1, OWNER, 'GET', '/api/images/' + j.imageId); assert.equal(bytes.status, 200); assert.equal(bytes.bytes[1], 0x50);
+  const s1 = await spendToday(); const booked = j.usage.reduce((a, u) => a + u.usd, 0);
+  assert.ok(Math.abs((s1.usdToday - s0.usdToday) - booked) < 1e-3, `ledger delta ${s1.usdToday - s0.usdToday} vs booked ${booked}`);   // reservation replaced by the real cost
+  // replay: same key + same body -> same job, no new call, no new reservation
+  const again = await rApi()('POST', '', body);
+  assert.deepEqual([again.json.id, again.json.replay, mockLog.length - n0, (await spendToday()).usdToday], [r.json.id, true, 2, s1.usdToday]);
+  assert.equal((await rApi()('POST', '', { ...body, stageRequests: [{ prompt: 'different' }, body.stageRequests[1]] })).json.error, 'IDEMPOTENCY_CONFLICT');
+});
+
+test('render job: a refusal at the second stage ends the job, delivers nothing, keeps the first stage booked, and nothing is retried', async () => {
+  const s0 = await spendToday(), n0 = mockLog.length;
+  const r = await rApi()('POST', '', rBody({ stageRequests: [{ prompt: 'A quiet harbour at dawn.' }, { prompt: 'FORCE_400 repaint the masked sky', maskPngBase64: maskB64() }] }));
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  const j = await rWait(r.json.id);
+  assert.equal(j.state, 'failed'); assert.equal(j.imageId, null);
+  assert.deepEqual(j.render.stages.map((x) => [x.state === 'succeeded' || x.state === 'refused' || x.state === 'failed', x.holdsOutput]), [[true, false], [true, false]]);
+  assert.equal(j.render.stages[0].state, 'succeeded'); assert.ok(['refused', 'failed'].includes(j.render.stages[1].state));
+  assert.equal(j.render.state, 'terminated'); assert.equal(j.render.stageFailed, 1);
+  assert.equal(mockLog.length - n0, 2, 'one call per stage; the refusal is not retried');
+  assert.equal(j.usage.length, 1);                                                    // only stage 0 was charged
+  const s1 = await spendToday(); assert.ok(Math.abs((s1.usdToday - s0.usdToday) - j.usage[0].usd) < 1e-3);   // reservation released down to the one real cost
+  await sleep(1500); assert.equal(mockLog.length - n0, 2);
+});
+
+test('render job: generation switched off means the route refuses and no ledger reservation or provider call happens', async () => {
+  const n0 = mockLog.length, before = (await spendToday(R2)).usdToday;
+  const r = await rApi(R2)('POST', '', rBody());
+  assert.deepEqual([r.status, r.json.error], [503, 'GENERATION_PAUSED']);
+  assert.deepEqual([mockLog.length, (await spendToday(R2)).usdToday], [n0, before]);
+});
+
+test('render job: a Runware first stage on the SFW pathway is refused at admission (no real output screener exists), nothing reserved or called', async () => {
+  const n0 = mockLog.length, before = (await spendToday(R3)).usdToday;
+  const r = await rApi(R3)('POST', '', rBody());
+  assert.deepEqual([r.status, r.json.error], [503, 'IMAGE_PATH_RUNWARE_SFW_SCREENING_REQUIRED']);
+  assert.deepEqual([mockLog.length, (await spendToday(R3)).usdToday], [n0, before]);
+});
+
+test('render job: the global pause stops a job queued behind it before any stage runs; existing single-pass onboarding still works', async () => {
+  const ok = await call(R1, OWNER, 'POST', '/api/_admin/pause', { paused: true }); assert.equal(ok.json.paused, true);
+  const r = await rApi()('POST', '', rBody()); assert.deepEqual([r.status, r.json.error], [429, 'GENERATION_PAUSED']);
+  await call(R1, OWNER, 'POST', '/api/_admin/pause', { paused: false });
+  const j = await genWait(as(ALICE, R1), 'telo');
+  assert.equal(j.state, 'complete');
+});
+
+test('qualified regional edit through the real Worker: Nova feet only, composited onto the original, screened, charged once, original and edited both viewable', async () => {
+  const { readFileSync } = await import('node:fs'); const { decodePng } = await import('../../src/png.mjs'); const { createHash } = await import('node:crypto');
+  const api = rApi(R4), n0 = rwLog.length, m0 = modLog.length, s0 = await spendToday(R4);
+  const b = { idempotencyKey: key(), renderRequest: { pathway: 'sfw', role: 'regional_edit', modelId: 'runware/rundiffusion:200@100', usesMask: true }, stageRequests: [{ prompt: 'Edit only the masked region: plain white sneakers on the bare feet.', qualAsset: 'nova-shoes' }] };
+  assert.equal((await call(R4, ALICE, 'POST', `/api/_admin/user/${OWNER}/render`, b)).status, 403);                       // owner only
+  assert.equal((await api('POST', '', { ...b, idempotencyKey: key(), stageRequests: [{ prompt: 'x', qualAsset: 'no-such-asset' }] })).status, 400);   // only named assets
+  assert.equal((await api('POST', '', { ...b, idempotencyKey: key(), renderRequest: { ...b.renderRequest, modelId: 'runware/alibaba:qwen-image-edit@2511' } })).json.error, 'PLAN_MODEL_NOT_ACTIVE');   // nothing else activates
+  assert.equal(rwLog.length, n0);
+  const r = await api('POST', '', b); assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(r.json.reservedUsd, 0.05);
+  const j = await rWait(r.json.id, R4, 60000); assert.equal(j.state, 'complete', JSON.stringify(j));
+  const t = rwLog[n0]; assert.equal(rwLog.length - n0, 1); assert.equal(modLog.length - m0, 1);
+  assert.equal(t.model, 'rundiffusion:200@100'); assert.deepEqual([t.width, t.height, t.strength, t.maskMargin], [1024, 1536, 0.9, 64]); assert.ok(t.inputs.seedImage.startsWith('data:image/png;base64,') && t.inputs.maskImage.startsWith('data:image/png;base64,'));
+  // ledger: charged exactly the provider's price, once
+  const s1 = await spendToday(R4); assert.equal(Math.round((s1.usdToday - s0.usdToday) * 10000) / 10000, 0.0187);
+  assert.equal(j.render.stages[0].costUsd, 0.0187); assert.deepEqual(j.usage.map((u) => u.estimated), [false]);
+  // the evidence: original vs edited, outside the edit region identical, head untouched
+  const orig = await call(R4, OWNER, 'GET', `/api/_admin/user/${OWNER}/render/${r.json.id}/original`); assert.equal(orig.status, 200);
+  assert.equal(createHash('sha256').update(orig.bytes).digest('hex'), createHash('sha256').update(readFileSync(new URL('../../public/_refs/terra-nova/qual-canvas.png', import.meta.url))).digest('hex'));
+  const edited = await call(R4, OWNER, 'GET', `/api/images/${j.imageId}`); assert.equal(edited.status, 200);
+  const [o, e, m] = await Promise.all([decodePng(orig.bytes), decodePng(edited.bytes), decodePng(readFileSync(new URL('../../public/_refs/terra-nova/qual-mask-shoes.png', import.meta.url)))]);
+  assert.deepEqual([e.width, e.height], [o.width, o.height]);
+  let changed = 0, outsideBand = 0, headChanged = 0;
+  for (let y = 0; y < o.height; y++) for (let x = 0; x < o.width; x++) { const p = y * o.width + x; let diff = false; for (let c = 0; c < 3; c++) if (o.data[p * o.channels + c] !== e.data[p * e.channels + c]) diff = true;
+    if (!diff) continue; changed++; if (x >= 300 && x < 610 && y >= 160 && y < 455) headChanged++;
+    let near = false; for (let dy = -6; dy <= 6 && !near; dy += 2) for (let dx = -6; dx <= 6; dx += 2) { const xx = x + dx, yy = y + dy; if (xx >= 0 && yy >= 0 && xx < o.width && yy < o.height && m.data[yy * o.width + xx] >= 128) { near = true; break; } }
+    if (!near) outsideBand++; }
+  assert.ok(changed > 10000, 'the edit region changed'); assert.equal(outsideBand, 0, 'nothing outside the mask guard band changed'); assert.equal(headChanged, 0, 'the head (face and hair) is untouched');
+  assert.equal(j.fidelity.ok, true); assert.equal(j.fidelity.report.final.outsideBandIdenticalToOriginal, true); assert.equal(j.fidelity.report.final.changedInWatchRegions.head, 0);
+  // replay of the same request changes nothing: no second provider call, no second charge
+  const again = await api('POST', '', b); assert.equal(again.json.replay, true); assert.equal(rwLog.length - n0, 1);
+});
+
+test('owner regional editor through the real Worker: a saved SFW image, one drawn region, server-built mask, one provider call, preserved outside the region, replay-safe, owner account only', async () => {
+  const { createHash } = await import('node:crypto'); const { decodePng } = await import('../../src/png.mjs');
+  const sha = (b) => createHash('sha256').update(b).digest('hex');
+  const ed = (who, m, p, b) => call(R4, who, m, `/api/_admin/user/${OWNER}/regional-edit${p ?? ''}`, b);
+  // a saved, completed, SFW 1024x1536 PNG to edit: produce one through the qualified path (mock provider, mock screener)
+  const api = rApi(R4);
+  const seed = await api('POST', '', { idempotencyKey: key(), renderRequest: { pathway: 'sfw', role: 'regional_edit', modelId: 'runware/rundiffusion:200@100', usesMask: true }, stageRequests: [{ prompt: 'Edit only the masked region: plain white sneakers on the bare feet.', qualAsset: 'nova-shoes' }] });
+  assert.equal(seed.status, 200, JSON.stringify(seed.json));
+  const sj = await rWait(seed.json.id, R4, 60000); assert.equal(sj.state, 'complete', JSON.stringify(sj));
+  const sourceId = sj.imageId, srcBytes = (await call(R4, OWNER, 'GET', `/api/images/${sourceId}`)).bytes;
+  // owner account only
+  assert.equal((await ed(ALICE, 'GET')).status, 403);
+  assert.equal((await call(R4, OWNER, 'GET', `/api/_admin/user/${ALICE}/regional-edit`)).status, 403);
+  const list = await ed(OWNER, 'GET'); assert.equal(list.status, 200, JSON.stringify(list.json));
+  assert.equal(list.json.ready, true, JSON.stringify(list.json)); assert.ok(list.json.images.some((i) => i.id === sourceId), 'the saved image is offered as a source');
+  assert.equal(list.json.reserveUsd, 0.05);
+  // strict validation: nothing reserved or called for a rejected request
+  const n0 = rwLog.length, m0 = modLog.length, s0 = await spendToday(R4), region = [300, 900, 700, 1300], K = 'editor-' + crypto.randomUUID().replace(/-/g, '');
+  const good = { idempotencyKey: K, sourceImageId: sourceId, region, prompt: 'Change only the selected region to a plain grey wool scarf.' };
+  await sleep(180);
+  for (const bad of [{ ...good, region: [0, 0, 1024, 1536] }, { ...good, region: [10, 10, 10, 50] }, { ...good, region: [0.5, 0, 9, 9] }, { ...good, idempotencyKey: 'not-an-editor-key' }, { ...good, sourceImageId: 'zz' }, { ...good, prompt: '   ' }, { ...good, extra: 1 }])
+    assert.equal((await ed(OWNER, 'POST', '', bad)).status, 400, JSON.stringify(bad));
+  assert.equal((await ed(OWNER, 'POST', '', { ...good, sourceImageId: 'a'.repeat(22) })).status, 404);   // not one of this account's delivered images
+  assert.equal((await ed(ALICE, 'POST', '', good)).status, 403);
+  assert.equal(rwLog.length, n0); assert.equal((await spendToday(R4)).usdToday, s0.usdToday);
+  // the job: one provider call, the mask is white only inside the drawn region, the seed is the exact saved image
+  const r = await ed(OWNER, 'POST', '', good); assert.equal(r.status, 200, JSON.stringify(r.json));
+  let st; for (const end = Date.now() + 60000; ; await sleep(250)) { st = (await ed(OWNER, 'GET', '/' + K)).json; if (['complete', 'failed'].includes(st.job?.state)) break; if (Date.now() > end) throw new Error('timeout'); }
+  assert.equal(st.job.state, 'complete', JSON.stringify(st)); assert.equal(st.sourceImageId, sourceId);
+  assert.equal(rwLog.length - n0, 1); assert.equal(modLog.length - m0, 1);
+  const t = rwLog[n0]; assert.equal(t.model, 'rundiffusion:200@100'); assert.equal(t.inputs.seedImage.startsWith('data:image/png;base64,'), true);
+  assert.equal(sha(Buffer.from(t.inputs.seedImage.split(',')[1], 'base64')), sha(srcBytes));
+  const mask = await decodePng(Buffer.from(t.inputs.maskImage.split(',')[1], 'base64')); const [x0, y0, x1, y1] = region, W = 1024;
+  assert.equal(mask.channels, 1); let white = 0; for (let i = 0; i < mask.data.length; i++) if (mask.data[i] === 255) white++;
+  assert.equal(white, (x1 - x0) * (y1 - y0)); assert.equal(mask.data[y0 * W + x0], 255); assert.equal(mask.data[(y1 - 1) * W + x1 - 1], 255); assert.equal(mask.data[y0 * W + x0 - 1], 0); assert.equal(mask.data[y1 * W + x0], 0);
+  // charged once; the result matches the saved image everywhere outside the region's guard band
+  assert.equal(Math.round(((await spendToday(R4)).usdToday - s0.usdToday) * 10000) / 10000, 0.0187); assert.deepEqual(st.job.usage.map((u) => u.estimated), [false]);
+  const [o, e] = await Promise.all([decodePng(srcBytes), decodePng((await call(R4, OWNER, 'GET', `/api/images/${st.job.imageId}`)).bytes)]);
+  assert.deepEqual([e.width, e.height], [o.width, o.height]); let changed = 0, outside = 0;
+  for (let y = 0; y < o.height; y++) for (let x = 0; x < o.width; x++) { const p = y * o.width + x; let d = false; for (let c = 0; c < 3; c++) if (o.data[p * o.channels + c] !== e.data[p * e.channels + c]) d = true;
+    if (!d) continue; changed++; if (x < x0 - 6 || x >= x1 + 6 || y < y0 - 6 || y >= y1 + 6) outside++; }
+  assert.ok(changed > 1000, 'the region changed'); assert.equal(outside, 0, 'nothing outside the guard band changed');
+  assert.equal(st.job.fidelity.ok, true); assert.equal(st.job.fidelity.report.final.outsideBandIdenticalToOriginal, true);
+  // replay of the same submission, and a reload-style status read, change nothing
+  await sleep(180); const again = await ed(OWNER, 'POST', '', good); assert.equal(again.json.replay, true); assert.equal(rwLog.length - n0, 1);
+  assert.equal((await ed(OWNER, 'POST', '', { ...good, prompt: 'a different prompt' })).status, 409);
+  assert.equal((await ed(OWNER, 'GET', '/editor-' + '0'.repeat(32))).json.job, null);
+  const after = await ed(OWNER, 'GET'); assert.ok(after.json.recent.some((j) => j.key === K && j.state === 'complete'));
 });

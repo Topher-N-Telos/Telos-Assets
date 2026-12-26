@@ -29,7 +29,7 @@ class_name = "Ledger"
 tag = "v1"
 new_sqlite_classes = ["UserState", "Ledger"]
 
-# Non-secret settings. Secrets (OPENAI_API_KEY, OWNER_EMAIL, ALLOWED_EMAILS, ACCESS_TEAM_DOMAIN, ACCESS_AUD)
+# Non-secret settings. Secrets (OPENAI_API_KEY, RUNWARE_API_KEY, OWNER_EMAIL, ALLOWED_EMAILS, ACCESS_TEAM_DOMAIN, ACCESS_AUD)
 # are set in the Cloudflare dashboard / `wrangler secret put` and never live in this file.
 # DEV_BYPASS_AUTH must never be set here.
 [vars]
@@ -39,4 +39,67 @@ MAX_CALLS_PER_DAY_USER = "8"
 FREE_AVATAR_GENERATIONS = "2"
 FREE_TELO_GENERATIONS = "2"
 FREE_PREBUILT_GENERATIONS = "6"
+TIME_ZONE = "America/Detroit"
+
+# Rendering pathways (src/image-paths.mjs). Each pathway has its own provider setting: "openai" (default) or "runware".
+#   SFW_IMAGE_PROVIDER     every render that is not low-moderation
+#   LOWMOD_IMAGE_PROVIDER  renders that run with low moderation
+# There is no fallback between providers: a pathway set to runware without RUNWARE_API_KEY (or with a masked edit) fails with an
+# explicit error. Production keeps both on openai. Do not change either without the owner's approval.
+SFW_IMAGE_PROVIDER = "openai"
+LOWMOD_IMAGE_PROVIDER = "openai"
+
+# ---------------------------------------------------------------------------------------------------------------------------
+# STAGING: a completely separate Worker (telos-echo-api-staging) with its own Durable Objects and its own secrets. Nothing here
+# can reach the production Worker, its data, or its keys. Deploy with:  npx wrangler deploy --env staging
+# Environment blocks do not inherit bindings or vars, so everything staging needs is repeated below.
+# Staging ships with generation OFF (GENERATION_ENABLED=false): no provider can be called until the owner turns it on.
+# Runware's adult path has a second lock: RUNWARE_ADULT_PATH_AUTHORIZED must be set to "true" (deliberately NOT set here) and the
+# user must carry the server-side adult authorization; otherwise lowmod renders fail with an explicit error.
+# Secrets for staging (set on telos-echo-api-staging, never here): RUNWARE_API_KEY (development key), OWNER_EMAIL, ALLOWED_EMAILS,
+# ACCESS_TEAM_DOMAIN, ACCESS_AUD (a separate Cloudflare Access application for the staging URL). OPENAI_API_KEY is needed ONLY for the output
+# screener (moderation checks are free); without it every screened image is rejected.
+# ---------------------------------------------------------------------------------------------------------------------------
+[env.staging]
+name = "telos-echo-api-staging"
+workers_dev = true
+preview_urls = false
+
+[env.staging.assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = true
+html_handling = "none"
+not_found_handling = "none"
+
+[[env.staging.durable_objects.bindings]]
+name = "USER_STATE"
+class_name = "UserState"
+
+[[env.staging.durable_objects.bindings]]
+name = "LEDGER"
+class_name = "Ledger"
+
+[[env.staging.migrations]]
+tag = "v1"
+new_sqlite_classes = ["UserState", "Ledger"]
+
+[env.staging.vars]
+GENERATION_ENABLED = "false"
+RUNWARE_CHECK_ENABLED = "true"
+SFW_IMAGE_PROVIDER = "runware"
+LOWMOD_IMAGE_PROVIDER = "runware"
+# Live regional-edit qualification (one specialist, SFW, planned stages only). Each line is a separate gate:
+SFW_STAGE_PROVIDERS = "runware"                              # planned SFW stages may run on Runware; the SFW default provider stays openai
+RENDER_STAGING_MODELS = "runware/rundiffusion:200@100"       # the only place the qualified specialist can run (production never sets this)
+OUTPUT_SCREENING_PROVIDER = "openai-moderation"              # the registered output screener (needs the OPENAI_API_KEY secret to approve anything)
+RENDER_MAX_USD_PER_JOB = "0.04"                              # per-job cost limit, checked at planning and again before each stage
+RENDER_MAX_STAGES = "1"
+MAX_CALLS_PER_DAY_USER = "3"
+MAX_USD_PER_DAY = "0.5"
+MAX_USD_PER_MONTH = "0.5"
+EST_USD_PER_CALL = "0.2"
+FREE_AVATAR_GENERATIONS = "1"
+FREE_TELO_GENERATIONS = "1"
+FREE_PREBUILT_GENERATIONS = "1"
 TIME_ZONE = "America/Detroit"
