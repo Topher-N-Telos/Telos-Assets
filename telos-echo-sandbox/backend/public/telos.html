@@ -38204,8 +38204,12 @@ He glances toward the window where the Aston Martin is parked crooked at the cur
     return await new Promise(function (res, rej) { c.toBlob(function (b) { b ? res(b) : rej(new Error("export failed")); }, "image/png"); });
   }
   function echoBack(onClick) {
-    return import_react.createElement("button", { onClick: onClick, "aria-label": "Back", style: { width: 34, height: 34, border: "1px solid rgba(255,255,255,0.15)", background: "rgba(255,255,255,0.05)", color: "#EEE8DD", cursor: "pointer", fontSize: 16, clipPath: "polygon(7px 0, calc(100% - 7px) 0, 100% 7px, 100% calc(100% - 7px), calc(100% - 7px) 100%, 7px 100%, 0 calc(100% - 7px), 0 7px)" } }, "←");
+    var h = import_react.createElement;
+    // Drawn with ChamferBox so the diagonal corners carry the border (a bare clip-path cuts the border away at the corners).
+    return h(ChamferBox, { size: "sm", borderColor: "rgba(255,255,255,0.28)", fillColor: "rgba(255,255,255,0.05)", onClick: onClick, style: { width: 40, height: 40, flexShrink: 0, cursor: "pointer", WebkitTapHighlightColor: "transparent" } },
+      h("div", { role: "button", "aria-label": "Back", style: { width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "#EEE8DD", fontSize: 18, lineHeight: 1 } }, "\u2190"));
   }
+
 
   function EchoViewer(props) {
     var R = import_react, h = R.createElement, accent = T("123,94,167", true), img = props.img, collage = img.format === "collage";
@@ -38617,7 +38621,7 @@ He glances toward the window where the Aston Martin is parked crooked at the cur
           rosterView.map(function (it) {
             var r = it.r, sel = selRefs.indexOf(r.ref) >= 0, src = r.ref[0] === "i" ? "/api/images/" + r.ref.slice(2) : "/api/echo/refs/" + r.ref.slice(2) + "/image";
             return h(ChamferBox, { key: r.ref, size: "sm", borderColor: sel ? accent + "99" : "rgba(255,255,255,0.08)", fillColor: sel ? accent + "40" : "rgba(10,6,20,0.5)", glowColor: sel ? accent + "33" : null, selected: sel, onClick: function () { toggleRef(r.ref); }, style: { flex: "0 0 132px", scrollSnapAlign: "start", cursor: "pointer", WebkitTapHighlightColor: "transparent" } },
-              h("div", { style: { padding: 6 } }, h("div", { style: { lineHeight: 0, clipPath: ECHO_CUT } }, h("img", { src: src, alt: it.name, loading: "lazy", style: { width: "100%", aspectRatio: "2 / 3", objectFit: "cover", display: "block" } })),
+              h("div", { style: { padding: 6 } }, h("div", { style: { lineHeight: 0, clipPath: ECHO_CUT } }, h("img", { src: src, alt: it.name, loading: "lazy", style: { width: "100%", aspectRatio: "2 / 3", objectFit: "cover", objectPosition: "50% 0%", display: "block" } })),
                 h("div", { style: { marginTop: 6, fontSize: 11, letterSpacing: 1, textAlign: "center", color: sel ? "#EEE8DD" : "rgba(225,215,195,0.8)", fontFamily: "Cinzel, serif", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, it.name),
                 h("div", { style: { marginTop: 2, fontSize: 8, letterSpacing: 1, textAlign: "center", color: sel ? accent : "rgba(200,190,170,0.5)", fontFamily: "Cinzel, serif" } }, sel ? "SELECTED" : it.tag),
                 r.source === "upload" ? h("div", { onClick: function (e) { e.stopPropagation(); removeRef(r.ref); }, style: { marginTop: 3, fontSize: 8, textAlign: "center", color: "#E58A8A", letterSpacing: 1 } }, "REMOVE") : null));
