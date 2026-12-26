@@ -522,7 +522,7 @@ export class UserState extends DurableObject {
     let prof = {}; try { prof = JSON.parse(this.meta('echoProfile') || '{}') || {}; } catch { prof = {}; }
     const posts = this.echoPostList();
     const av = this.one("SELECT id FROM images WHERE kind='avatar_face' AND accepted=1 ORDER BY created_at DESC LIMIT 1") || this.one("SELECT id FROM images WHERE kind='avatar' AND accepted=1 ORDER BY created_at DESC LIMIT 1");
-    return { handle: prof.handle ?? null, bio: prof.bio ?? '', avatarImageId: av ? av.id : null, counts: { posts: posts.length, followers: 0, following: 0 }, posts, maxPosts: MAX_ECHO_POSTS };
+    return { handle: prof.handle ?? null, bio: prof.bio ?? '', canUpload: this.cfg.allowPhotoUploads && this.unlimited, avatarImageId: av ? av.id : null, counts: { posts: posts.length, followers: 0, following: 0 }, posts, maxPosts: MAX_ECHO_POSTS };
   }
   setEchoProfile(j) {
     const out = {};
@@ -550,7 +550,8 @@ export class UserState extends DurableObject {
   }
   async addEchoUploadPost(request) {
     const cfg = this.cfg;
-    if (!cfg.allowPhotoUploads) throw new ApiError(403, 'PHOTO_UPLOADS_DISABLED');
+    // Library photos skip the creation flow's verification, so only the owner account may post one.
+    if (!cfg.allowPhotoUploads || !this.unlimited) throw new ApiError(403, 'PHOTO_UPLOADS_DISABLED');
     if (request.headers.get('x-certify') !== 'sfw-rights') throw new ApiError(400, 'CERTIFICATION_REQUIRED');
     if (this.one('SELECT COUNT(*) n FROM echo_posts').n >= MAX_ECHO_POSTS) throw new ApiError(400, 'TOO_MANY_ECHOES', { max: MAX_ECHO_POSTS });
     const dayAgo = Date.now() - 864e5;

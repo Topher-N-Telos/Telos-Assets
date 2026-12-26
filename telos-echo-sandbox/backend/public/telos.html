@@ -38384,7 +38384,7 @@ He glances toward the window where the Aston Martin is parked crooked at the cur
       newOpen ? h("div", { key: "nw", style: { padding: "14px 16px 0" } },
         h("div", { style: { display: "flex", gap: 8 } },
           btn("CREATE NEW IMAGE", props.onCreate),
-          btn(file ? "CHANGE PICTURE" : "UPLOAD A PICTURE", function () { fileRef.current && fileRef.current.click(); })),
+          prof && prof.canUpload ? btn(file ? "CHANGE PICTURE" : "UPLOAD A PICTURE", function () { fileRef.current && fileRef.current.click(); }) : null),
         h("input", { ref: fileRef, type: "file", accept: "image/*", style: { display: "none" }, onChange: function (e) { pick(e.target.files && e.target.files[0]); e.target.value = ""; } }),
         preview ? h("div", { style: { marginTop: 12 } },
           h("div", { style: { lineHeight: 0, clipPath: ECHO_CUT_LG, maxHeight: 360, overflow: "hidden" } }, h("img", { src: preview, alt: "", style: { width: "100%", display: "block", objectFit: "cover" } })),
