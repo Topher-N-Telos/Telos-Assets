@@ -29154,7 +29154,7 @@ ${note}` : note;
         setSaved(true); setErr("");
       } catch (e) { setErr("The image could not be saved to " + teloName + "."); }
     }
-    var back = h("button", { onClick: onExit, style: { width: 34, height: 34, border: "1px solid rgba(255,255,255,0.15)", background: "rgba(255,255,255,0.05)", color: "#EEE8DD", cursor: "pointer", fontSize: 16, clipPath: "polygon(7px 0, calc(100% - 7px) 0, 100% 7px, 100% calc(100% - 7px), calc(100% - 7px) 100%, 7px 100%, 0 calc(100% - 7px), 0 7px)" } }, "←");
+    var back = echoBack(onExit);
     var note = h("div", { style: { fontSize: 11, color: "rgba(200,190,170,0.5)", fontStyle: "italic", lineHeight: 1.6, marginBottom: 14 } }, "A full-length image and a face close-up. Canon price after a user's first Telō: 250 sköl per set, 100 sköl per redo beyond your free ones. Nothing is charged while testing.");
     var body = !hasDesc
       ? h("div", { style: { fontSize: 13, color: "rgba(200,190,170,0.7)", lineHeight: 1.6 } }, teloName + " needs a physical description before an image can be drawn. Add one under Edit details on their profile, then come back.")
@@ -38098,7 +38098,7 @@ He glances toward the window where the Aston Martin is parked crooked at the cur
         setSaved(true); setErr(""); onSaved(next.avatarData);
       } catch (e) { setErr("The image could not be saved to your profile."); }
     }
-    var back = h("button", { onClick: onExit, style: { width: 34, height: 34, border: "1px solid rgba(255,255,255,0.15)", background: "rgba(255,255,255,0.05)", color: "#EEE8DD", cursor: "pointer", fontSize: 16, clipPath: "polygon(7px 0, calc(100% - 7px) 0, 100% 7px, 100% calc(100% - 7px), calc(100% - 7px) 100%, 7px 100%, 0 calc(100% - 7px), 0 7px)" } }, "←");
+    var back = echoBack(onExit);
     var body;
     if (has) {
       body = h("div", null,
